@@ -26,7 +26,7 @@ export default function LiveSession() {
   const [summary, setSummary] = useState<string | null>(null);
   const [summarizing, setSummarizing] = useState(false);
 
-  const { finals, partial, meetingId, status, error, connect, disconnect, sendAudio } =
+  const { finals, partial, meetingId, status, error, connect, disconnect, sendAudio, setTranslationEnabled } =
     useLiveTranscript(title || "Untitled session");
 
   const { start: startCapture, stop: stopCapture, status: micStatus, error: micError, level, source: activeSource } =
@@ -228,9 +228,13 @@ export default function LiveSession() {
             </div>
           )}
 
-          {/* Translation toggle */}
+          {/* Translation toggle — also tells the backend to skip LLM calls when off */}
           <button
-            onClick={() => setShowTranslation((v) => !v)}
+            onClick={() => {
+              const next = !showTranslation;
+              setShowTranslation(next);
+              setTranslationEnabled(next);
+            }}
             className={`rounded px-2 py-1 text-xs font-medium transition ${
               showTranslation
                 ? "bg-jade/20 text-jade border border-jade/40"

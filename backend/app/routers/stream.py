@@ -207,6 +207,7 @@ async def stream(
         db.close()
     seq = existing  # utterance sequence counter for this meeting
     audio_buffer: list[int] = []  # accumulated int16 samples for diarization
+    translate_enabled = True  # toggled by client via text messages
 
     async def handle_result(result: AsrResult) -> None:
         nonlocal seq
@@ -252,8 +253,9 @@ async def stream(
             except Exception:
                 logger.info("ws send failed (client gone?) — utterance still persisted")
 
-            # Now translate in the background and send the translation when done.
-            asyncio.create_task(_translate_and_send(meeting_id, utt.id, result.text, result.lang, ws))
+            # Translate in the background only if the client hasn't turned it off.
+            if translate_enabled:
+                asyncio.create_task(_translate_and_send(meeting_id, utt.id, result.text, result.lang, ws))
         else:
             try:
                 await ws.send_json(
@@ -273,8 +275,16 @@ async def stream(
             msg = await ws.receive()
             if msg["type"] == "websocket.disconnect":
                 break
+            # Text frames are control messages from the client.
+            if msg.get("text"):
+                try:
+                    ctrl = json.loads(msg["text"])
+                    if ctrl.get("type") == "translate" and "enabled" in ctrl:
+                        translate_enabled = bool(ctrl["enabled"])
+                except (json.JSONDecodeError, TypeError):
+                    pass
+                continue
             if "bytes" not in msg or msg["bytes"] is None:
-                # ignore text frames (control messages) for now
                 continue
             audio = msg["bytes"]
             # Accumulate raw PCM for post-meeting diarization.

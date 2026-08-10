@@ -121,6 +121,12 @@ export function useLiveTranscript(title: string) {
     }
   }, []);
 
+  const setTranslationEnabled = useCallback((enabled: boolean) => {
+    if (wsRef.current?.readyState === 1) {
+      wsRef.current.send(JSON.stringify({ type: "translate", enabled }));
+    }
+  }, []);
+
   const disconnect = useCallback(() => {
     wsRef.current?.close();
     wsRef.current = null;
@@ -144,5 +150,6 @@ export function useLiveTranscript(title: string) {
     connect,
     disconnect,
     sendAudio,
+    setTranslationEnabled,
   };
 }
