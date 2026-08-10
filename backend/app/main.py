@@ -4,7 +4,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from pathlib import Path
 
+from app.config import settings
 from app.db import Base, engine
 from app.routers import meetings, settings_router, speakers, stream
 
@@ -45,3 +48,14 @@ app.include_router(speakers.router)
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/audio/{meeting_id}")
+def get_audio(meeting_id: int) -> FileResponse:
+    """Serve the saved WAV for a meeting (for playback in the detail view)."""
+    path = settings.audio_storage_path / f"meeting-{meeting_id}.wav"
+    if not path.exists():
+        from fastapi import HTTPException
+
+        raise HTTPException(404, "Audio not found for this meeting.")
+    return FileResponse(str(path), media_type="audio/wav")

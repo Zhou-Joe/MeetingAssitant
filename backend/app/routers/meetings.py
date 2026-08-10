@@ -185,3 +185,27 @@ async def diarize_meeting(meeting_id: int, db: Session = Depends(get_db)) -> dic
         "utterances_labeled": len(labels),
         "speakers": speakers,
     }
+
+
+@router.post("/{meeting_id}/summarize")
+async def summarize_meeting(meeting_id: int, db: Session = Depends(get_db)) -> dict:
+    """Generate an LLM summary of the meeting transcript and persist it."""
+    from app.services.summarizer import summarize
+
+    meeting = db.get(Meeting, meeting_id)
+    if meeting is None:
+        raise HTTPException(404, "Meeting not found")
+    utterances = db.scalars(
+        select(Utterance).where(Utterance.meeting_id == meeting_id).order_by(Utterance.seq)
+    ).all()
+    if not utterances:
+        raise HTTPException(400, "No utterances to summarize.")
+    transcript = "\n".join(
+        f"[{u.speaker_label or 'speaker'}] {u.text}" for u in utterances
+    )
+    summary = await summarize(transcript)
+    if summary is None:
+        raise HTTPException(503, "Summary unavailable — is the translator endpoint configured and enabled?")
+    meeting.summary = summary
+    db.commit()
+    return {"meeting_id": meeting_id, "summary": summary}

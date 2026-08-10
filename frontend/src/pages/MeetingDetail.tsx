@@ -32,6 +32,8 @@ export default function MeetingDetail() {
   // Diarization
   const [diarizing, setDiarizing] = useState(false);
   const [diarizeMsg, setDiarizeMsg] = useState<string | null>(null);
+  // Summary
+  const [summarizing, setSummarizing] = useState(false);
 
   // Search within this meeting's transcript
   const [query, setQuery] = useState("");
@@ -117,6 +119,18 @@ export default function MeetingDetail() {
     }
   };
 
+  const runSummarize = async () => {
+    setSummarizing(true);
+    try {
+      const res = await api.summarizeMeeting(meetingId);
+      setMeeting((m) => (m ? { ...m, summary: res.summary } : m));
+    } catch (e: any) {
+      setDiarizeMsg(e.message || "Summary failed");
+    } finally {
+      setSummarizing(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="mx-auto max-w-transcript w-full px-6 py-8">
@@ -181,6 +195,24 @@ export default function MeetingDetail() {
         </div>
       </header>
 
+      {/* ── Summary (if generated) ── */}
+      {meeting.summary && (
+        <section className="mt-4 mb-2 rounded-md border border-rule bg-carbon/50 p-4">
+          <h2 className="instrument text-ash mb-2">Summary</h2>
+          <div className="text-sm text-bone whitespace-pre-wrap leading-relaxed">
+            {meeting.summary}
+          </div>
+        </section>
+      )}
+
+      {/* ── Audio playback ── */}
+      <audio
+        controls
+        preload="none"
+        src={`/api/audio/${meeting.id}`}
+        className="mt-4 w-full"
+      />
+
       {/* ── Action bar: search + export + delete ── */}
       <div className="flex flex-wrap items-center gap-3 py-3 mb-2 border-y border-rule sticky top-0 bg-ink/90 backdrop-blur-sm z-10">
         <input
@@ -228,6 +260,15 @@ export default function MeetingDetail() {
           title="Segment audio, cluster speakers, label each utterance"
         >
           {diarizing ? "Diarizing…" : "Identify speakers"}
+        </button>
+
+        <button
+          onClick={runSummarize}
+          disabled={summarizing}
+          className="rounded border border-rule bg-carbon px-3 py-1.5 text-sm text-bone hover:bg-soot disabled:opacity-50 transition"
+          title="Generate an LLM summary of the transcript"
+        >
+          {summarizing ? "Summarizing…" : "Summarize"}
         </button>
 
         <button

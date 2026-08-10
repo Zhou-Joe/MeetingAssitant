@@ -81,6 +81,11 @@ export default function EditableEntry({ utterance, index, speakers, onChange }: 
     onChange(updated);
   };
 
+  // Find the color of the assigned speaker (if any).
+  const speakerColor = utterance.speaker_label
+    ? speakers.find((s) => s.name === utterance.speaker_label)?.color
+    : undefined;
+
   return (
     <li className="group flex gap-4 py-4">
       <div className="w-8 shrink-0 pt-0.5 select-none">
@@ -89,8 +94,14 @@ export default function EditableEntry({ utterance, index, speakers, onChange }: 
         </span>
       </div>
 
-      <div className="w-px shrink-0 self-stretch">
-        <div className={`h-full w-px ${RULE_BY_LANG[utterance.lang] ?? RULE_BY_LANG.unknown}`} />
+      {/* rule: speaker color if assigned, else language color */}
+      <div className="w-1 shrink-0 self-stretch">
+        <div
+          className={`h-full w-1 rounded-full ${
+            speakerColor ? "" : RULE_BY_LANG[utterance.lang] ?? RULE_BY_LANG.unknown
+          }`}
+          style={speakerColor ? { backgroundColor: speakerColor } : undefined}
+        />
       </div>
 
       <div className="flex-1 min-w-0">
@@ -130,6 +141,18 @@ export default function EditableEntry({ utterance, index, speakers, onChange }: 
         ) : (
           // Read mode — click anywhere on the text to edit.
           <div onClick={startEdit} className="cursor-text">
+            {utterance.speaker_label && (
+              <div className="flex items-center gap-1.5 mb-0.5">
+                {speakerColor && (
+                  <span
+                    className="inline-block h-2 w-2 rounded-full"
+                    style={{ backgroundColor: speakerColor }}
+                    aria-hidden
+                  />
+                )}
+                <span className="text-2xs font-mono text-ash">{utterance.speaker_label}</span>
+              </div>
+            )}
             <p className="text-bone">{utterance.text}</p>
             <p className="mt-1 text-ash">
               {utterance.translation || (

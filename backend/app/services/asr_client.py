@@ -282,7 +282,7 @@ _CJK = set(range(0x4E00, 0x9FFF + 1)) | set(range(0x3400, 0x4DBF + 1))
 def _detect_lang(text: str) -> Literal["en", "zh", "mixed", "unknown"]:
     if not text:
         return "unknown"
-    has_cjk = any(ch in _CJK for ch in text)
+    has_cjk = any(ord(ch) in _CJK for ch in text)
     has_latin = any(ch.isalpha() and ch.isascii() for ch in text)
     if has_cjk and has_latin:
         return "mixed"

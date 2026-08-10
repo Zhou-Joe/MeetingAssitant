@@ -114,6 +114,11 @@ export const api = {
     request<DiarizeResult>(`/api/meetings/${meetingId}/diarize`, {
       method: "POST",
     }),
+  summarizeMeeting: (meetingId: number) =>
+    request<{ meeting_id: number; summary: string }>(
+      `/api/meetings/${meetingId}/summarize`,
+      { method: "POST" }
+    ),
 
   // Speakers + voiceprint enrollment
   listSpeakers: () => request<Speaker[]>("/api/speakers"),
