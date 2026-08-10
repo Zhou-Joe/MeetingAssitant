@@ -354,9 +354,10 @@ class FunasrCpuClient:
 
     # Run VAD after this much new audio arrives.
     _VAD_CHECK_SEC = 2.0
-    # If the only segment is this long, emit it even before a second segment
-    # appears (otherwise long monologues never show until Stop).
-    _FORCE_FLUSH_SEC = 5.0
+    # Fallback: if the only segment is this long (no pause detected yet),
+    # force-flush it so a long monologue isn't held until Stop. Normally VAD
+    # detects a pause and emits the segment long before this kicks in.
+    _FORCE_FLUSH_SEC = 20.0
 
     def __init__(self) -> None:
         AutoModel = _load_funasr_automodel()
