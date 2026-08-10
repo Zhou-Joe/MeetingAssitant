@@ -51,6 +51,41 @@ def list_meetings(db: Session = Depends(get_db)) -> list[Meeting]:
     return db.scalars(select(Meeting).order_by(Meeting.started_at.desc())).all()
 
 
+@router.get("/search/all")
+def search_all(q: str, db: Session = Depends(get_db)) -> dict:
+    """Search utterances across ALL meetings by text or translation.
+
+    Returns grouped results: { meeting_id, title, matches: [{utterance...}] }.
+    """
+    if not q.strip():
+        return {"query": q, "results": []}
+    pattern = f"%{q.strip()}%"
+    rows = db.execute(
+        select(Utterance, Meeting)
+        .join(Meeting, Utterance.meeting_id == Meeting.id)
+        .where(Utterance.text.like(pattern) | Utterance.translation.like(pattern))
+        .order_by(Meeting.started_at.desc(), Utterance.seq)
+    ).all()
+    # group by meeting
+    by_meeting: dict[int, dict] = {}
+    for utt, meeting in rows:
+        m = by_meeting.setdefault(
+            meeting.id,
+            {"meeting_id": meeting.id, "title": meeting.title, "started_at": meeting.started_at.isoformat(), "matches": []},
+        )
+        m["matches"].append(
+            {
+                "utterance_id": utt.id,
+                "seq": utt.seq,
+                "text": utt.text,
+                "translation": utt.translation,
+                "speaker_label": utt.speaker_label,
+                "lang": utt.lang,
+            }
+        )
+    return {"query": q, "results": list(by_meeting.values())}
+
+
 @router.post("", response_model=MeetingOut, status_code=201)
 def create_meeting(payload: MeetingCreate, db: Session = Depends(get_db)) -> Meeting:
     meeting = Meeting(title=payload.title, status="live")

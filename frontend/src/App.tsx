@@ -62,6 +62,16 @@ export default function App() {
               Speakers
             </NavLink>
             <NavLink
+              to="/search"
+              className={({ isActive }) =>
+                `transition-colors ${
+                  isActive ? "text-bone" : "text-ash hover:text-bone"
+                }`
+              }
+            >
+              Search
+            </NavLink>
+            <NavLink
               to="/settings"
               className={({ isActive }) =>
                 `transition-colors ${

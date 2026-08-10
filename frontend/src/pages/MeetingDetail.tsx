@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
-import { api, type Meeting, type Utterance, type DiarizeResult } from "../lib/api";
+import { api, type Meeting, type Utterance, type DiarizeResult, type Speaker } from "../lib/api";
 import { downloadExport, type ExportFormat } from "../lib/export";
 import EditableEntry from "../components/EditableEntry";
 
@@ -19,6 +19,7 @@ export default function MeetingDetail() {
 
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const [utterances, setUtterances] = useState<Utterance[]>([]);
+  const [speakers, setSpeakers] = useState<Speaker[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,11 +42,16 @@ export default function MeetingDetail() {
       setLoading(false);
       return;
     }
-    Promise.all([api.getMeeting(meetingId), api.listUtterances(meetingId)])
-      .then(([m, us]) => {
+    Promise.all([
+      api.getMeeting(meetingId),
+      api.listUtterances(meetingId),
+      api.listSpeakers(),
+    ])
+      .then(([m, us, spks]) => {
         setMeeting(m);
         setTitleDraft(m.title);
         setUtterances(us);
+        setSpeakers(spks);
       })
       .catch((e) => setError(e.message || String(e)))
       .finally(() => setLoading(false));
@@ -259,6 +265,7 @@ export default function MeetingDetail() {
               key={u.id}
               utterance={u}
               index={i + 1}
+              speakers={speakers}
               onChange={onUtteranceChange}
             />
           ))}

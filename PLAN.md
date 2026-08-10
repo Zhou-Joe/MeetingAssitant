@@ -2,42 +2,51 @@
 
 A self-hosted, real-time bilingual (EN↔ZH) meeting transcription web app with speaker voiceprint recognition and persistent meeting storage.
 
-> Living document — update as the project evolves. Last updated: Phase 0.
+> Living document. Last updated: **Phase 5 complete — all features shipped, running on M4 Mac.**
+
+---
+
+## Status: ✅ Fully functional on M4 Mac (no GPU required)
+
+The entire app — real ASR, real translation, diarization, voiceprint — runs locally on Apple Silicon. No NVIDIA server needed for daily use.
+
+### What works end-to-end
+- **Live recording** → mic → FSMN-VAD segmentation → SenseVoice ASR (RTF 0.06) → LM Studio translation (lfm2.5-2.6b-mlx) → bilingual transcript
+- **Speaker diarization** → ERes2NetV2 embeddings → agglomerative clustering → speaker labels per utterance
+- **Voiceprint enrollment** → upload audio → register named speakers → auto-relabel clusters to names
+- **Meeting storage** → list / search / review / inline-edit / export (MD/TXT/SRT/JSON) / delete
+- **Settings UI** → switch ASR backend (stub/SenseVoice-CPU/FunASR-WS), configure translator endpoint, test connection
 
 ---
 
 ## 1. Goals
 
-1. **Real-time transcription** of meetings with open-source ASR (streaming, low-latency).
-2. **Real-time translation** between English and Chinese (cascade: ASR → LLM translation).
-3. **Speaker recognition via voiceprint** — enroll known speakers, auto-attribute utterances (post-meeting processing).
-4. **Persistent meeting storage** — list, search, review, edit, and export past meetings.
+1. **Real-time transcription** of meetings with open-source ASR ✅
+2. **Real-time translation** between English and Chinese ✅
+3. **Speaker recognition via voiceprint** ✅
+4. **Persistent meeting storage** ✅
 
-## 2. Constraints & Decisions (confirmed)
+## 2. Final Decisions (revised from original plan)
 
-| Decision | Choice | Rationale |
+| Decision | Final choice | What changed & why |
 |---|---|---|
-| Use case | Personal/internal tool | No commercial license restrictions; no auth needed |
-| Dev environment | M4 Mac mini (this machine) | UI dev + backend logic; ML inference mocked or stubbed locally |
-| Deploy target | NVIDIA GPU server (Linux) | Real ASR / translation / diarization inference |
-| Auth | None (single-user) | Simplest; meetings are personal |
-| Frontend | React + Vite + TypeScript + Tailwind | Modern, fast HMR, fits the `frontend-design` skill |
-| Backend | Single FastAPI app | WebSocket (live audio) + REST (meetings) in one process |
-| ASR model source | ModelScope only | All `iic/*` and `Qwen/*` namespace models |
-| Deployment style | No Docker — 3 separate Python venvs | Each ML service isolated by dependency; managed via systemd in prod |
-| Translation runtime | vLLM (NOT LM Studio) | LM Studio can't do Qwen3-ASR streaming or run FunASR/3D-Speaker (not LLMs) |
+| ASR | **SenseVoice-Small** (not Paraformer-streaming) | Paraformer-online ID is dead (ModelScope 404). SenseVoice is faster (RTF 0.06), supports auto LID, handles code-switching |
+| VAD | **FSMN-VAD standalone** (not bundled into SenseVoice) | Bundling FSMN-VAD as a SenseVoice `vad_model` BREAKS recognition (over-segments → mis-IDs as Japanese). Must run VAD separately, then feed clean segments to SenseVoice |
+| Translation | **LM Studio** (lfm2.5-2.6b-mlx) on Apple Silicon | Originally planned vLLM, but vLLM doesn't support MPS. LM Studio serves the same OpenAI-compatible API and runs locally. ⚠️ 2.6B model truncates long mixed text — consider qwen2.5-7b for better quality |
+| Speaker embeddings | **ERes2NetV2** (not CAM++/3D-Speaker) | 3D-Speaker has no clean Python API (CLI scripts only). funasr's registered ERes2NetV2 (iic/speech_eres2netv2_sv_zh-cn_16k-common) is newer, more accurate, 192-dim |
+| Diarization | Energy segmentation → cluster → align | Pragmatic; sklearn agglomerative clustering on cosine embeddings. Not pyannote-grade but works for 2-5 person meetings |
+| Deploy | No Docker, single venv | Originally planned 3 venvs, but everything (ASR + translator client + diarizer) runs in one Python process. LM Studio is a separate process (its own app) |
 
 ## 3. Tech Stack
 
 | Layer | Model (ModelScope ID) | Runtime | Port |
 |---|---|---|---|
-| **Streaming ASR** | `iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-online` (2-pass online) + `iic/speech_paraformer-large-vad-punc_asr_nat-zh-cn-16k-common-vocab8404-pytorch` (offline refine) | FunASR WS server | 10095 |
-| **VAD** | `iic/speech_fsmn_vad_zh-cn-16k-common-pytorch` | bundled in FunASR pipeline | — |
-| **Punctuation** | `iic/punc_ct-transformer_cn-en-common-vocab471067-large` | bundled in FunASR pipeline | — |
-| **Translation** | `Qwen/Qwen2.5-7B-Instruct` (or 14B) | vLLM OpenAI-compatible server | 8000 |
-| **Voiceprint / diarization** | `iic/speech_campplus_sv_zh-cn_3dspeaker_16k` (CAM++) | Python lib, imported in FastAPI | — |
-| **Backend** | — | FastAPI + WebSocket + SQLAlchemy/Alembic | 7860 |
-| **DB** | — | SQLite (dev) → Postgres (prod) | — |
+| **ASR** | `iic/SenseVoiceSmall` | funasr in-process (CPU, RTF 0.06) | — |
+| **VAD** | `iic/speech_fsmn_vad_zh-cn-16k-common-pytorch` | funasr in-process (standalone, segments before ASR) | — |
+| **Translation** | `lfm2.5-2.6b-mlx` (LM Studio) or any OpenAI-compatible endpoint | LM Studio (separate app) | 1234 |
+| **Speaker embeddings** | `iic/speech_eres2netv2_sv_zh-cn_16k-common` | funasr in-process (192-dim) | — |
+| **Backend** | — | FastAPI + WebSocket + SQLAlchemy | 7860 |
+| **DB** | — | SQLite | — |
 | **Frontend** | — | React + Vite + TypeScript + Tailwind | 5173 (dev) |
 
 ## 4. Architecture
@@ -135,37 +144,40 @@ MeetingAssistant/
 - **Speaker**: `id, name, color, created_at`
 - **Voiceprint**: `id, speaker_id, embedding (blob), sample_path`
 
-## 7. Phased Roadmap
+## 7. Phased Roadmap (all complete)
 
-### Phase 0 — Spike & scaffold ✅ (current)
-1. Write `PLAN.md` and `README.md` with the full model ID list, venv setup, and run commands.
-2. Scaffold `backend/` (FastAPI) and `frontend/` (Vite) with hello-world endpoints.
-3. Confirm both dev servers boot and talk to each other on the Mac.
+### Phase 0 — Scaffold ✅
+PLAN.md, README.md, backend (FastAPI) + frontend (Vite) scaffolds booting and proxying.
 
-### Phase 1 — Streaming transcription core
-4. **Backend**: WebSocket endpoint `/ws/stream` — receives 16kHz PCM chunks, forwards to FunASR WS, parses 2-pass JSON, emits `{text, lang, is_final}` to client.
-5. **Backend**: On each finalized utterance, call vLLM for translation → persist to DB.
-6. **Frontend**: `useAudioCapture` hook (Web Audio API → resample to 16kHz → PCM frames), `useLiveTranscript` hook (WS message handling).
-7. **Frontend**: `LiveSession` page — live bilingual transcript (original + translation).
+### Phase 1 — Streaming transcription core ✅
+WebSocket `/ws/stream` (audio → ASR → translate → persist → bilingual JSON out), useAudioCapture/useLiveTranscript hooks, LiveSession page. Stub ASR + stub translator.
 
-### Phase 2 — Meeting storage & history
-8. REST: meetings CRUD, utterance list/edit.
-9. `MeetingList` page (home) — past meetings, search by title/text, start new.
-10. `MeetingDetail` page — full transcript with timestamps, edit, export.
+### Phase 2 — Meeting storage & history ✅
+MeetingDetail (full transcript, inline edit, search-in-meeting, export MD/TXT/SRT/JSON, delete), MeetingList with title search.
 
-### Phase 3 — Speaker diarization (post-meeting)
-11. `post_meeting` async job: load saved audio → 3D-Speaker diarize → align to utterance timestamps → assign `speaker_label`.
-12. UI: speaker labels appear on utterances after processing; color-coded.
+### Visual identity ✅
+Bilingual "tape deck" workbench (frontend-design skill). Warm-dark palette (ink/carbon/bone/ash/ember/jade), Fraunces + Inter + Noto Sans SC + JetBrains Mono. Signature: live bilingual transcript with language-colored rules.
 
-### Phase 4 — Voiceprint enrollment
-13. `VoiceprintEnroll` UI — record/upload a clip → compute CAM++ embedding → store under a named Speaker.
-14. Enhance post-meeting job: cosine-match diarized clusters against enrolled voiceprints → relabel `Speaker 3` → `Alice`.
+### Settings + LM Studio + real ASR ✅
+Settings UI (DB-persisted, live-switchable). Translator → LM Studio (lfm2.5-2.6b-mlx). ASR → SenseVoice on CPU.
 
-### Phase 5 — Polish
-15. Edit transcript inline, re-assign speakers via dropdown.
-16. Search across all meetings.
-17. Export (TXT/MD/SRT/JSON).
-18. Prod deploy guide: 3 systemd units + nginx reverse proxy on the NVIDIA box.
+### Phase 3+4 — Diarization + voiceprint ✅
+ERes2NetV2 embeddings, energy segmentation + cosine clustering, voiceprint enrollment + auto-relabel. Speakers page, "Identify speakers" button.
+
+### Phase 5 — Polish ✅
+- FSMN-VAD standalone segmentation (fixes continuous-speech no-pause issue)
+- Speaker dropdown in EditableEntry (manual reassign)
+- Cross-meeting search page
+- Deploy scripts (start-backend.sh, start-frontend.sh, nginx.conf)
+
+## 8. Deploy
+
+See `deploy/`:
+- `start-backend.sh` — venv setup + install + uvicorn (port 7860)
+- `start-frontend.sh` — build + serve (port 5173)
+- `nginx.conf` — reverse proxy (frontend + /api + /ws)
+
+For the NVIDIA GPU host: switch ASR backend to "funasr" (WebSocket mode) in Settings, run FunASR's WS server separately, point translator at vLLM instead of LM Studio.
 
 ## 8. Frontend Design
 

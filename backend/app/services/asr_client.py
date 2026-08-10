@@ -338,24 +338,22 @@ def _clean_sensevoice_text(text: str) -> str:
 class FunasrCpuClient:
     """In-process SenseVoice ASR on CPU. For real local transcription.
 
-    Buffers incoming PCM, uses FSMN-VAD to find utterance boundaries, and
-    transcribes each closed segment with SenseVoice-Small (auto language ID).
-    Heavy on first use (~10-30s model load, ~1GB RAM); fast after that.
+    Two-model pipeline:
+      1. FSMN-VAD finds speech-segment boundaries (handles natural pauses
+         AND continuous speech with background noise — energy-based VAD can't).
+      2. SenseVoice-Small transcribes each segment (auto language ID,
+         punctuation, code-switching).
 
-    Note: no partials — final per VAD segment. The trade-off: no live-typing
-    flicker, but a few hundred ms latency until VAD closes a segment.
+    The VAD runs on the growing buffer every ~2s of new audio. Each VAD run
+    returns closed segments; we transcribe all-but-the-last (the last is still
+    growing) and emit them as finals. On session end, the final open segment
+    is flushed too.
     """
 
     name = "funasr_cpu"
 
-    # VAD silence threshold: emit a segment after this much trailing silence.
-    _VAD_SILENCE_SEC = 0.8
-    # Max segment length before forcing a flush (avoids unbounded buffer).
-    _MAX_SEGMENT_SEC = 20.0
-    # Minimum segment length before we consider flushing (avoid tiny clips).
-    _MIN_SEGMENT_SEC = 1.0
-    # RMS below this on the trailing window counts as silence.
-    _SILENCE_RMS = 0.008
+    # Run VAD after this much new audio arrives.
+    _VAD_CHECK_SEC = 2.0
 
     def __init__(self) -> None:
         AutoModel = _load_funasr_automodel()
@@ -364,27 +362,25 @@ class FunasrCpuClient:
                 "funasr package required for CPU ASR. Install with: "
                 "pip install funasr modelscope torch torchaudio"
             )
-        # Load lazily on first feed, not at construction — keeps app startup
-        # fast and lets the user fix install issues without breaking boot.
-        self._model = None
+        self._vad = None
+        self._asr = None
         self._sessions: dict[str, _FunasrCpuSession] = {}
 
-    def _ensure_model(self):
-        if self._model is None:
-            logger.info("loading SenseVoice-Small from ModelScope…")
+    def _ensure_models(self):
+        if self._asr is None:
             from funasr import AutoModel  # type: ignore
 
-            # SenseVoice-Small alone — it's end-to-end (handles its own
-            # punctuation + language ID). Empirically, adding an external
-            # FSMN-VAD here breaks recognition (VAD over-segments and SenseVoice
-            # mis-IDs tiny fragments as Japanese). We do our own energy-based
-            # segmentation in feed() to decide when to call generate().
-            self._model = AutoModel(
+            logger.info("loading FSMN-VAD + SenseVoice-Small from ModelScope…")
+            self._vad = AutoModel(
+                model="iic/speech_fsmn_vad_zh-cn-16k-common-pytorch",
+                disable_update=True,
+            )
+            self._asr = AutoModel(
                 model="iic/SenseVoiceSmall",
                 disable_update=True,
             )
-            logger.info("SenseVoice-Small loaded.")
-        return self._model
+            logger.info("VAD + SenseVoice loaded.")
+        return self._vad, self._asr
 
     async def start_session(self) -> str:
         sid = f"cpufunasr-{int(time.time() * 1000)}"
@@ -396,79 +392,94 @@ class FunasrCpuClient:
         if session is None or session.finished:
             return
 
-        # Append new int16 samples to the session buffer.
         import struct
 
         new_samples = struct.unpack(f"<{len(audio)//2}h", audio)
         session.buffer.extend(new_samples)
+        session.unprocessed += len(new_samples)
 
+        # Only run VAD periodically (it's not free).
+        if session.unprocessed < self._VAD_CHECK_SEC * 16000:
+            return
+        session.unprocessed = 0
+
+        # Run VAD on the full buffer; collect closed segments to transcribe.
         import numpy as np
 
-        n = len(session.buffer)
-        buffered_sec = n / 16000.0
-
-        # Don't flush until we have at least the minimum segment length.
-        if buffered_sec < self._MIN_SEGMENT_SEC:
-            return
-
-        # Decide whether to flush: trailing silence, or max length.
-        silence_samples = int(self._VAD_SILENCE_SEC * 16000)
-        should_flush = False
-        if buffered_sec >= self._MAX_SEGMENT_SEC:
-            should_flush = True
-        elif n > silence_samples:
-            tail = np.asarray(session.buffer[-silence_samples:], dtype=np.float32) / 32768.0
-            rms = float(np.sqrt(np.mean(tail ** 2)))
-            if rms < self._SILENCE_RMS:
-                should_flush = True
-
-        if not should_flush:
-            return
-
-        # Flush: transcribe the buffered segment, then clear the buffer.
         samples = np.asarray(session.buffer, dtype=np.float32) / 32768.0
-        yield await self._transcribe_and_emit(session, samples, is_final=False)
+        vad_segments = await self._run_vad(samples)
 
-    async def _transcribe_and_emit(
-        self, session: "_FunasrCpuSession", samples: "np.ndarray", is_final: bool
-    ) -> AsrResult:
-        """Run SenseVoice on a segment in a worker thread, return one AsrResult."""
+        if not vad_segments:
+            return
+
+        # Transcribe all segments except the last (the last is still open/growing).
+        # Keep track of where we've already transcribed to avoid re-processing.
+        closed = vad_segments[:-1] if len(vad_segments) > 1 else []
+        last_end_ms = vad_segments[-1][1] if vad_segments else 0
+
+        for start_ms, end_ms in closed:
+            # Skip if we've already emitted this segment.
+            if end_ms <= session.last_emitted_ms:
+                continue
+            seg = self._slice(samples, start_ms, end_ms)
+            if len(seg) < 1600:  # < 0.1s
+                continue
+            yield await self._transcribe(session, seg, start_ms, end_ms)
+            session.last_emitted_ms = end_ms
+
+    async def _run_vad(self, samples: "np.ndarray") -> list[tuple[int, int]]:
+        """Run FSMN-VAD, return list of (start_ms, end_ms)."""
 
         def _infer():
-            model = self._ensure_model()
-            return model.generate(
+            vad, _ = self._ensure_models()
+            res = vad.generate(
                 input=samples,
-                cache=session.cache,
-                language="auto",
-                use_itn=True,
+                cache={},
+                batch_size=1,
+                threshold=0.7,
+                max_end_silence_time=400,
             )
+            return res[0].get("value", []) if res else []
+
+        try:
+            return await asyncio.to_thread(_infer)
+        except Exception as e:
+            logger.warning("VAD error: %s", e)
+            return []
+
+    def _slice(self, samples: "np.ndarray", start_ms: int, end_ms: int) -> "np.ndarray":
+        s = int(start_ms / 1000 * 16000)
+        e = int(end_ms / 1000 * 16000)
+        return samples[s:e]
+
+    async def _transcribe(
+        self,
+        session: "_FunasrCpuSession",
+        seg_samples: "np.ndarray",
+        start_ms: int,
+        end_ms: int,
+    ) -> AsrResult:
+        def _infer():
+            _, asr = self._ensure_models()
+            return asr.generate(input=seg_samples, cache={}, language="auto", use_itn=True)
 
         try:
             result = await asyncio.to_thread(_infer)
         except Exception as e:
             logger.warning("SenseVoice inference error: %s", e)
-            # Clear the buffer so we don't loop on a bad segment.
-            session.buffer.clear()
             return AsrResult(text="", is_final=True, lang="unknown")
-
-        # Reset the buffer once consumed.
-        session.buffer.clear()
 
         text = ""
         if result:
             raw = result[0].get("text") or ""
             text = _clean_sensevoice_text(raw)
 
-        if not text:
-            return AsrResult(text="", is_final=True, lang="unknown")
-
-        elapsed = time.monotonic() - session.start_time
         return AsrResult(
             text=text,
             is_final=True,
             lang=_detect_lang(text),
-            start_ts=max(0.0, elapsed - len(samples) / 16000.0),
-            end_ts=elapsed,
+            start_ts=start_ms / 1000.0,
+            end_ts=end_ms / 1000.0,
         )
 
     async def end_session(self, session_id: str) -> AsyncIterator[AsrResult]:
@@ -476,12 +487,19 @@ class FunasrCpuClient:
         if session is None:
             return
         session.finished = True
-        # Flush any remaining buffered audio as a final segment.
+        # Flush the final open segment if any.
         import numpy as np
 
-        if len(session.buffer) > 1600 * 0.3:  # > ~0.3s leftover
-            samples = np.asarray(session.buffer, dtype=np.float32) / 32768.0
-            yield await self._transcribe_and_emit(session, samples, is_final=True)
+        samples = np.asarray(session.buffer, dtype=np.float32) / 32768.0
+        if len(samples) > 1600:
+            vad_segments = await self._run_vad(samples)
+            for start_ms, end_ms in vad_segments:
+                if end_ms <= session.last_emitted_ms:
+                    continue
+                seg = self._slice(samples, start_ms, end_ms)
+                if len(seg) < 1600:
+                    continue
+                yield await self._transcribe(session, seg, start_ms, end_ms)
         return
         yield  # async generator (matches protocol)
 
@@ -493,7 +511,8 @@ class FunasrCpuClient:
 class _FunasrCpuSession:
     start_time: float = field(default_factory=time.monotonic)
     buffer: list = field(default_factory=list)  # int16 samples
-    cache: dict = field(default_factory=dict)  # funasr streaming state
+    unprocessed: int = 0
+    last_emitted_ms: int = 0  # VAD end_ms of the last emitted segment
     finished: bool = False
 
 

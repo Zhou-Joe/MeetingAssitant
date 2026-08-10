@@ -36,6 +36,20 @@ export interface DiarizeResult {
   speakers: string[];
 }
 
+export interface SearchHit {
+  meeting_id: number;
+  title: string;
+  started_at: string;
+  matches: {
+    utterance_id: number;
+    seq: number;
+    text: string;
+    translation: string | null;
+    speaker_label: string | null;
+    lang: string;
+  }[];
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     headers: { "Content-Type": "application/json" },
@@ -67,6 +81,8 @@ export const api = {
 
   // Meetings
   listMeetings: () => request<Meeting[]>("/api/meetings"),
+  searchAll: (q: string) =>
+    request<{ query: string; results: SearchHit[] }>(`/api/meetings/search/all?q=${encodeURIComponent(q)}`),
   createMeeting: (title: string) =>
     request<Meeting>("/api/meetings", {
       method: "POST",

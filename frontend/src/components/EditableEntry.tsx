@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Utterance } from "../lib/api";
+import type { Speaker, Utterance } from "../lib/api";
 import { api } from "../lib/api";
 
 /**
@@ -7,7 +7,8 @@ import { api } from "../lib/api";
  *
  * Same visual language as the live TranscriptEntry (sequence no. + language
  * rule + original-over-translation), but each text field is click-to-edit.
- * Patches the backend on save; revert on Escape.
+ * The speaker can be reassigned from a dropdown (populated from the Speakers
+ * page) without entering edit mode.
  */
 
 const LANG_LABEL: Record<string, string> = {
@@ -27,10 +28,11 @@ const RULE_BY_LANG: Record<string, string> = {
 interface Props {
   utterance: Utterance;
   index: number;
+  speakers: Speaker[];
   onChange: (updated: Utterance) => void;
 }
 
-export default function EditableEntry({ utterance, index, onChange }: Props) {
+export default function EditableEntry({ utterance, index, speakers, onChange }: Props) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(utterance.text);
   const [translation, setTranslation] = useState(utterance.translation ?? "");
@@ -70,6 +72,13 @@ export default function EditableEntry({ utterance, index, onChange }: Props) {
     } finally {
       setSaving(false);
     }
+  };
+
+  const reassignSpeaker = async (name: string) => {
+    const updated = await api.updateUtterance(utterance.id, {
+      speaker_label: name || null,
+    });
+    onChange(updated);
   };
 
   return (
@@ -134,9 +143,27 @@ export default function EditableEntry({ utterance, index, onChange }: Props) {
         )}
       </div>
 
-      <div className="shrink-0 pt-1 flex flex-col items-end gap-1">
-        {utterance.speaker_label && (
-          <span className="text-2xs font-mono text-jade">{utterance.speaker_label}</span>
+      <div className="shrink-0 pt-1 flex flex-col items-end gap-1.5">
+        {speakers.length > 0 ? (
+          <select
+            value={utterance.speaker_label ?? ""}
+            onChange={(e) => reassignSpeaker(e.target.value)}
+            className="text-2xs font-mono text-jade bg-transparent border border-rule rounded px-1 py-0.5 focus:border-ember focus:outline-none cursor-pointer hover:bg-carbon transition"
+            title="Assign speaker"
+          >
+            <option value="" className="bg-carbon text-ash">
+              — none —
+            </option>
+            {speakers.map((s) => (
+              <option key={s.id} value={s.name} className="bg-carbon text-bone">
+                {s.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          utterance.speaker_label && (
+            <span className="text-2xs font-mono text-jade">{utterance.speaker_label}</span>
+          )
         )}
         <span className="instrument">{LANG_LABEL[utterance.lang] ?? "—"}</span>
       </div>
