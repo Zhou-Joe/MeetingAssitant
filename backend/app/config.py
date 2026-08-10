@@ -15,6 +15,8 @@ class Settings(BaseSettings):
 
     # FunASR streaming ASR WebSocket server
     funasr_ws_url: str = "ws://localhost:10095"
+    # When True, connect to real FunASR; when False, use StubAsrClient (Mac dev).
+    funasr_enabled: bool = False
 
     # vLLM OpenAI-compatible translation endpoint
     vllm_base_url: str = "http://localhost:8000/v1"
