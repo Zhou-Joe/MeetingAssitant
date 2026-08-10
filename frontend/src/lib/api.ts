@@ -6,6 +6,21 @@ export interface Meeting {
   started_at: string;
   ended_at: string | null;
   status: string;
+  summary?: string | null;
+  audio_path?: string | null;
+}
+
+export interface Utterance {
+  id: number;
+  meeting_id: number;
+  seq: number;
+  start_ts: number | null;
+  end_ts: number | null;
+  text: string;
+  lang: string;
+  translation: string | null;
+  speaker_label: string | null;
+  is_final: boolean;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -21,6 +36,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => request<{ status: string }>("/api/health"),
+
+  // Meetings
   listMeetings: () => request<Meeting[]>("/api/meetings"),
   createMeeting: (title: string) =>
     request<Meeting>("/api/meetings", {
@@ -28,6 +45,23 @@ export const api = {
       body: JSON.stringify({ title }),
     }),
   getMeeting: (id: number) => request<Meeting>(`/api/meetings/${id}`),
+  updateMeeting: (id: number, payload: Partial<Pick<Meeting, "title" | "status" | "summary">>) =>
+    request<Meeting>(`/api/meetings/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   deleteMeeting: (id: number) =>
     request<void>(`/api/meetings/${id}`, { method: "DELETE" }),
+
+  // Utterances
+  listUtterances: (meetingId: number) =>
+    request<Utterance[]>(`/api/meetings/${meetingId}/utterances`),
+  updateUtterance: (
+    id: number,
+    payload: Partial<Pick<Utterance, "text" | "translation" | "speaker_label" | "lang">>
+  ) =>
+    request<Utterance>(`/api/utterances/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
 };

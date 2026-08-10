@@ -1,0 +1,142 @@
+import { useEffect, useRef, useState } from "react";
+import type { Utterance } from "../lib/api";
+import { api } from "../lib/api";
+
+/**
+ * EditableEntry — a transcript row in the meeting detail view.
+ *
+ * Same visual language as the live TranscriptEntry (sequence no. + language
+ * rule + original-over-translation), but each text field is click-to-edit.
+ * Patches the backend on save; revert on Escape.
+ */
+
+const LANG_LABEL: Record<string, string> = {
+  zh: "中文",
+  en: "EN",
+  mixed: "EN/中文",
+  unknown: "—",
+};
+
+const RULE_BY_LANG: Record<string, string> = {
+  zh: "bg-ember",
+  en: "bg-jade",
+  mixed: "bg-gradient-to-b from-ember to-jade",
+  unknown: "bg-ash",
+};
+
+interface Props {
+  utterance: Utterance;
+  index: number;
+  onChange: (updated: Utterance) => void;
+}
+
+export default function EditableEntry({ utterance, index, onChange }: Props) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(utterance.text);
+  const [translation, setTranslation] = useState(utterance.translation ?? "");
+  const [saving, setSaving] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Keep local state in sync if the parent refetches.
+  useEffect(() => {
+    if (!editing) {
+      setText(utterance.text);
+      setTranslation(utterance.translation ?? "");
+    }
+  }, [utterance, editing]);
+
+  // Focus the textarea when entering edit mode.
+  useEffect(() => {
+    if (editing) textareaRef.current?.focus();
+  }, [editing]);
+
+  const startEdit = () => setEditing(true);
+
+  const cancel = () => {
+    setText(utterance.text);
+    setTranslation(utterance.translation ?? "");
+    setEditing(false);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const updated = await api.updateUtterance(utterance.id, {
+        text,
+        translation: translation || null,
+      });
+      onChange(updated);
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <li className="group flex gap-4 py-4">
+      <div className="w-8 shrink-0 pt-0.5 select-none">
+        <span className="font-mono text-2xs text-ash tabular-nums">
+          {String(index).padStart(2, "0")}
+        </span>
+      </div>
+
+      <div className="w-px shrink-0 self-stretch">
+        <div className={`h-full w-px ${RULE_BY_LANG[utterance.lang] ?? RULE_BY_LANG.unknown}`} />
+      </div>
+
+      <div className="flex-1 min-w-0">
+        {editing ? (
+          <div className="space-y-2">
+            <textarea
+              ref={textareaRef}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={2}
+              className="w-full bg-carbon border border-rule focus:border-ember rounded px-2 py-1.5 text-bone focus:outline-none resize-y"
+            />
+            <textarea
+              value={translation}
+              onChange={(e) => setTranslation(e.target.value)}
+              placeholder="translation"
+              rows={2}
+              className="w-full bg-carbon border border-rule focus:border-ember rounded px-2 py-1.5 text-ash focus:outline-none resize-y"
+            />
+            <div className="flex gap-2">
+              <button
+                onClick={save}
+                disabled={saving}
+                className="rounded bg-ember px-3 py-1 text-xs font-medium text-ink hover:brightness-110 disabled:opacity-50"
+              >
+                {saving ? "Saving…" : "Save"}
+              </button>
+              <button
+                onClick={cancel}
+                disabled={saving}
+                className="rounded border border-rule px-3 py-1 text-xs text-ash hover:text-bone disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          // Read mode — click anywhere on the text to edit.
+          <div onClick={startEdit} className="cursor-text">
+            <p className="text-bone">{utterance.text}</p>
+            <p className="mt-1 text-ash">
+              {utterance.translation || (
+                <span className="italic text-ash/50">no translation — click to add</span>
+              )}
+            </p>
+            <span className="instrument mt-1.5 inline-block text-ash/40 opacity-0 group-hover:opacity-100 transition-opacity">
+              click to edit
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div className="shrink-0 pt-1">
+        <span className="instrument">{LANG_LABEL[utterance.lang] ?? "—"}</span>
+      </div>
+    </li>
+  );
+}

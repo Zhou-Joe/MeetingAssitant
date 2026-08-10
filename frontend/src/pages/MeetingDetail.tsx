@@ -1,19 +1,233 @@
-import { useParams, Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useParams, useNavigate } from "react-router-dom";
+import { api, type Meeting, type Utterance } from "../lib/api";
+import { downloadExport, type ExportFormat } from "../lib/export";
+import EditableEntry from "../components/EditableEntry";
 
-/** Placeholder for Phase 2 — full transcript + edit + export built there. */
+/**
+ * MeetingDetail — review, edit, and export a saved meeting.
+ *
+ * Layout mirrors the rest of the app: a centered max-w-transcript column.
+ * Header carries the (editable) title + metadata + actions; below it flows
+ * the transcript with click-to-edit rows. Export lives in a small dropdown.
+ */
+
 export default function MeetingDetail() {
   const { id } = useParams();
+  const meetingId = Number(id);
+  const navigate = useNavigate();
+
+  const [meeting, setMeeting] = useState<Meeting | null>(null);
+  const [utterances, setUtterances] = useState<Utterance[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Title inline-edit
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+
+  // Export menu
+  const [exportOpen, setExportOpen] = useState(false);
+
+  // Search within this meeting's transcript
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (!Number.isFinite(meetingId)) {
+      setError("Invalid meeting id.");
+      setLoading(false);
+      return;
+    }
+    Promise.all([api.getMeeting(meetingId), api.listUtterances(meetingId)])
+      .then(([m, us]) => {
+        setMeeting(m);
+        setTitleDraft(m.title);
+        setUtterances(us);
+      })
+      .catch((e) => setError(e.message || String(e)))
+      .finally(() => setLoading(false));
+  }, [meetingId]);
+
+  const filtered = useMemo(() => {
+    if (!query.trim()) return utterances;
+    const q = query.trim().toLowerCase();
+    return utterances.filter(
+      (u) =>
+        u.text.toLowerCase().includes(q) ||
+        (u.translation ?? "").toLowerCase().includes(q)
+    );
+  }, [utterances, query]);
+
+  const saveTitle = async () => {
+    if (!meeting || titleDraft.trim() === meeting.title) {
+      setEditingTitle(false);
+      return;
+    }
+    try {
+      const updated = await api.updateMeeting(meeting.id, { title: titleDraft.trim() });
+      setMeeting(updated);
+    } catch {
+      setTitleDraft(meeting.title);
+    }
+    setEditingTitle(false);
+  };
+
+  const deleteMeeting = async () => {
+    if (!meeting) return;
+    if (!confirm(`Delete "${meeting.title}"? This cannot be undone.`)) return;
+    await api.deleteMeeting(meeting.id);
+    navigate("/");
+  };
+
+  const onUtteranceChange = (updated: Utterance) => {
+    setUtterances((prev) =>
+      prev.map((u) => (u.id === updated.id ? updated : u))
+    );
+  };
+
+  const doExport = (format: ExportFormat) => {
+    if (meeting) downloadExport(format, meeting, utterances);
+    setExportOpen(false);
+  };
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-transcript w-full px-6 py-8">
+        <p className="text-ash">Loading…</p>
+      </div>
+    );
+  }
+  if (error || !meeting) {
+    return (
+      <div className="mx-auto max-w-transcript w-full px-6 py-8">
+        <Link to="/" className="instrument text-ash hover:text-bone transition">
+          ← all meetings
+        </Link>
+        <p className="mt-4 text-ember">{error || "Meeting not found."}</p>
+      </div>
+    );
+  }
+
+  const dateLabel = new Date(meeting.started_at).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+
   return (
     <div className="mx-auto max-w-transcript w-full px-6 py-8">
       <Link to="/" className="instrument text-ash hover:text-bone transition">
         ← all meetings
       </Link>
-      <h1 className="font-display text-3xl tracking-tightish mt-4">
-        Meeting <span className="font-mono text-2xl text-ash">#{id}</span>
-      </h1>
-      <p className="instrument mt-2 text-ash">
-        transcript, speaker labels, edit & export arrive in Phase 2
-      </p>
+
+      {/* ── Header ── */}
+      <header className="mt-4 mb-2">
+        {editingTitle ? (
+          <input
+            value={titleDraft}
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={saveTitle}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") saveTitle();
+              if (e.key === "Escape") {
+                setTitleDraft(meeting.title);
+                setEditingTitle(false);
+              }
+            }}
+            className="w-full bg-transparent border-b border-ember font-display text-3xl tracking-tightish focus:outline-none py-1"
+          />
+        ) : (
+          <h1
+            onClick={() => setEditingTitle(true)}
+            className="font-display text-3xl tracking-tightish cursor-text hover:text-jade transition-colors"
+            title="Click to rename"
+          >
+            {meeting.title}
+          </h1>
+        )}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2">
+          <span className="instrument text-ash">#{String(meeting.id).padStart(3, "0")}</span>
+          <span className="instrument text-ash">{dateLabel}</span>
+          <span className="instrument text-ash">
+            {utterances.length} utterance{utterances.length === 1 ? "" : "s"}
+          </span>
+          <span className="instrument text-ash uppercase">{meeting.status}</span>
+        </div>
+      </header>
+
+      {/* ── Action bar: search + export + delete ── */}
+      <div className="flex flex-wrap items-center gap-3 py-3 mb-2 border-y border-rule sticky top-0 bg-ink/90 backdrop-blur-sm z-10">
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search transcript…"
+          className="flex-1 min-w-[12rem] bg-carbon border border-rule focus:border-ember rounded px-3 py-1.5 text-sm text-bone placeholder:text-ash/50 focus:outline-none"
+        />
+
+        {/* Export dropdown */}
+        <div className="relative">
+          <button
+            onClick={() => setExportOpen((v) => !v)}
+            className="rounded border border-rule bg-carbon px-3 py-1.5 text-sm text-bone hover:bg-soot transition"
+          >
+            Export ▾
+          </button>
+          {exportOpen && (
+            <>
+              {/* click-away catcher */}
+              <div
+                className="fixed inset-0 z-10"
+                onClick={() => setExportOpen(false)}
+              />
+              <div className="absolute right-0 mt-1 z-20 w-36 rounded border border-rule bg-carbon shadow-lg overflow-hidden">
+                {(["md", "txt", "srt", "json"] as ExportFormat[]).map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => doExport(f)}
+                    className="block w-full text-left px-3 py-2 text-sm text-bone hover:bg-soot transition"
+                  >
+                    .{f}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+
+        <button
+          onClick={deleteMeeting}
+          className="rounded border border-rule bg-carbon px-3 py-1.5 text-sm text-ash hover:text-ember hover:border-ember/50 transition"
+        >
+          Delete
+        </button>
+      </div>
+
+      {/* ── Transcript ── */}
+      {utterances.length === 0 ? (
+        <div className="py-20 text-center">
+          <p className="font-display italic text-lg text-ash">
+            This meeting has no transcript.
+          </p>
+          <p className="instrument mt-2 text-ash/70">
+            it may have been stopped before any speech was captured
+          </p>
+        </div>
+      ) : filtered.length === 0 ? (
+        <p className="py-12 text-center text-ash">
+          No utterances match “{query}”.
+        </p>
+      ) : (
+        <ol>
+          {filtered.map((u, i) => (
+            <EditableEntry
+              key={u.id}
+              utterance={u}
+              index={i + 1}
+              onChange={onUtteranceChange}
+            />
+          ))}
+        </ol>
+      )}
     </div>
   );
 }

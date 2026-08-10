@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type Meeting } from "../lib/api";
 
@@ -13,6 +13,7 @@ export default function MeetingList() {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     api
@@ -22,10 +23,16 @@ export default function MeetingList() {
       .finally(() => setLoading(false));
   }, []);
 
+  const filtered = useMemo(() => {
+    if (!query.trim()) return meetings;
+    const q = query.trim().toLowerCase();
+    return meetings.filter((m) => m.title.toLowerCase().includes(q));
+  }, [meetings, query]);
+
   return (
     <div className="mx-auto max-w-transcript w-full px-6 py-8">
-      <header className="flex items-end justify-between mb-8">
-        <div>
+      <header className="flex items-end justify-between mb-6 gap-4">
+        <div className="min-w-0">
           <h1 className="font-display text-3xl tracking-tightish">Meetings</h1>
           <p className="instrument mt-1 text-ash">
             {meetings.length > 0
@@ -35,12 +42,22 @@ export default function MeetingList() {
         </div>
         <Link
           to="/live"
-          className="inline-flex items-center gap-2 rounded-md bg-ember px-4 py-2 text-sm font-medium text-ink hover:brightness-110 transition"
+          className="inline-flex shrink-0 items-center gap-2 rounded-md bg-ember px-4 py-2 text-sm font-medium text-ink hover:brightness-110 transition"
         >
           <span className="inline-block h-2 w-2 rounded-full bg-ink" aria-hidden />
           New session
         </Link>
       </header>
+
+      {meetings.length > 0 && (
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search by title…"
+          className="w-full mb-4 bg-carbon border border-rule focus:border-ember rounded px-3 py-1.5 text-sm text-bone placeholder:text-ash/50 focus:outline-none"
+        />
+      )}
 
       {loading && <p className="text-ash">Loading…</p>}
       {error && (
@@ -51,9 +68,15 @@ export default function MeetingList() {
 
       {!loading && meetings.length === 0 && <EmptyArchive />}
 
-      {!loading && meetings.length > 0 && (
+      {!loading && meetings.length > 0 && filtered.length === 0 && (
+        <p className="py-12 text-center text-ash">
+          No meetings match “{query}”.
+        </p>
+      )}
+
+      {!loading && meetings.length > 0 && filtered.length > 0 && (
         <ul className="divide-y divide-rule border-t border-b border-rule">
-          {meetings.map((m) => (
+          {filtered.map((m) => (
             <li key={m.id}>
               <Link
                 to={`/meetings/${m.id}`}
