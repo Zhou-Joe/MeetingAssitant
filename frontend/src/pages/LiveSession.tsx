@@ -44,8 +44,8 @@ export default function LiveSession() {
     if (!running) setElapsed(0);
   }, [running]);
 
-  const begin = () => {
-    connect();
+  const begin = (resumeMeetingId?: number) => {
+    connect(resumeMeetingId);
     // give the socket a beat to open before audio starts flowing
     setTimeout(() => void startCapture(audioSource), 300);
   };
@@ -92,6 +92,19 @@ export default function LiveSession() {
     setEditingTitle(false);
     // Reload to clear hook state (finals, WS) cleanly.
     window.location.reload();
+  };
+
+  // Resume an existing meeting — fetch the list, let user pick.
+  const [resumeList, setResumeList] = useState<{id: number; title: string}[] | null>(null);
+  const openResume = async () => {
+    const meetings = await api.listMeetings();
+    setResumeList(meetings.map((m) => ({ id: m.id, title: m.title })));
+  };
+  const resumeMeeting = (id: number, mt: string) => {
+    setResumeList(null);
+    setTitle(mt);
+    setSavedTitle(mt);
+    begin(id);
   };
 
   // Autoscroll the transcript to the latest entry as it arrives.
@@ -232,13 +245,21 @@ export default function LiveSession() {
 
           {/* Primary action */}
           {!running ? (
-            <button
-              onClick={begin}
-              className="inline-flex items-center gap-2 rounded-md bg-ember px-4 py-2 text-sm font-medium text-ink hover:brightness-110 transition"
-            >
-              <span className="inline-block h-2 w-2 rounded-full bg-ink" aria-hidden />
-              Start recording
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => begin()}
+                className="inline-flex items-center gap-2 rounded-md bg-ember px-4 py-2 text-sm font-medium text-ink hover:brightness-110 transition"
+              >
+                <span className="inline-block h-2 w-2 rounded-full bg-ink" aria-hidden />
+                Start recording
+              </button>
+              <button
+                onClick={openResume}
+                className="inline-flex items-center gap-2 rounded-md border border-rule bg-carbon px-3 py-2 text-sm text-ash hover:text-bone transition"
+              >
+                Resume existing
+              </button>
+            </div>
           ) : (
             <button
               onClick={end}
@@ -388,6 +409,44 @@ export default function LiveSession() {
                 Full detail view →
               </Link>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Resume existing meeting modal */}
+      {resumeList && (
+        <div
+          className="fixed inset-0 z-50 bg-ink/80 flex items-center justify-center p-4"
+          onClick={() => setResumeList(null)}
+        >
+          <div
+            className="bg-carbon border border-rule rounded-md max-w-md w-full max-h-[60vh] overflow-y-auto p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="font-display text-lg mb-3">Resume a meeting</h2>
+            {resumeList.length === 0 ? (
+              <p className="text-ash text-sm">No existing meetings.</p>
+            ) : (
+              <ul className="divide-y divide-rule">
+                {resumeList.map((m) => (
+                  <li key={m.id}>
+                    <button
+                      onClick={() => resumeMeeting(m.id, m.title)}
+                      className="w-full text-left py-2.5 hover:text-ember transition"
+                    >
+                      <span className="font-mono text-2xs text-ash mr-2">#{String(m.id).padStart(3, "0")}</span>
+                      {m.title}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <button
+              onClick={() => setResumeList(null)}
+              className="mt-4 text-sm text-ash hover:text-bone transition"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       )}

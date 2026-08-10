@@ -424,10 +424,6 @@ class FunasrCpuClient:
         to_emit: list[tuple[int, int]] = []
         if len(vad_segments) > 1:
             to_emit = vad_segments[:-1]
-        last = vad_segments[-1]
-        last_dur_sec = (last[1] - last[0]) / 1000.0
-        if last_dur_sec >= self._FORCE_FLUSH_SEC:
-            to_emit.append(last)
 
         for start_ms, end_ms in to_emit:
             seg = self._slice(samples, start_ms, end_ms)
@@ -465,7 +461,7 @@ class FunasrCpuClient:
                 cache={},
                 batch_size=1,
                 threshold=0.85,          # higher = stricter speech detection
-                max_end_silence_time=2000,  # ms of silence to close a segment
+                max_end_silence_time=1400,  # ms of silence to close a segment
                 speech_to_sil_time=200,    # min speech before a close counts
             )
             return res[0].get("value", []) if res else []

@@ -45,13 +45,16 @@ export function useLiveTranscript(title: string) {
 
   const wsRef = useRef<WebSocket | null>(null);
 
-  const connect = useCallback(() => {
+  const connect = useCallback((resumeMeetingId?: number) => {
     if (wsRef.current) return;
     setStatus("connecting");
     setError(null);
+    const params = resumeMeetingId
+      ? `meeting_id=${resumeMeetingId}`
+      : `title=${encodeURIComponent(title)}`;
     const url = `${location.protocol === "https:" ? "wss" : "ws"}://${
       location.host
-    }/ws/stream?title=${encodeURIComponent(title)}`;
+    }/ws/stream?${params}`;
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
     wsRef.current = ws;

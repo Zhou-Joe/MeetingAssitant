@@ -199,7 +199,13 @@ async def stream(
         {"type": "ready", "meeting_id": meeting_id, "session_id": session_id}
     )
 
-    seq = 0  # utterance sequence counter for this meeting
+    # Start seq from the existing utterance count (so resumed sessions continue numbering).
+    db = SessionLocal()
+    try:
+        existing = db.query(Utterance).filter(Utterance.meeting_id == meeting_id).count()
+    finally:
+        db.close()
+    seq = existing  # utterance sequence counter for this meeting
     audio_buffer: list[int] = []  # accumulated int16 samples for diarization
 
     async def handle_result(result: AsrResult) -> None:
