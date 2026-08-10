@@ -429,14 +429,30 @@ class FunasrCpuClient:
             to_emit.append(last)
 
         for start_ms, end_ms in to_emit:
-            # Skip if we've already emitted this exact segment boundary.
-            if end_ms <= session.last_emitted_ms:
-                continue
             seg = self._slice(samples, start_ms, end_ms)
             if len(seg) < 1600:  # < 0.1s
                 continue
-            yield await self._transcribe(session, seg, start_ms, end_ms)
-            session.last_emitted_ms = end_ms
+            # Adjust to absolute session timestamps (buffer may have been trimmed).
+            abs_start = start_ms + session.buffer_offset_ms
+            abs_end = end_ms + session.buffer_offset_ms
+            yield await self._transcribe(session, seg, abs_start, abs_end)
+
+        # Trim already-emitted audio from the buffer so the next VAD run
+        # doesn't re-segment and re-transcribe it.
+        # - If we emitted all segments including the last (force-flush case),
+        #   clear the buffer entirely — start fresh.
+        # - Otherwise keep from the last (un-emitted) segment's start onward.
+        if to_emit:
+            last_emitted = to_emit[-1]
+            if last_emitted == vad_segments[-1]:
+                # We emitted everything (including the force-flushed tail).
+                session.buffer.clear()
+            else:
+                keep_from_ms = vad_segments[-1][0]
+                keep_from_sample = int(keep_from_ms / 1000 * 16000)
+                if 0 < keep_from_sample < len(session.buffer):
+                    session.buffer = session.buffer[keep_from_sample:]
+                    session.buffer_offset_ms += keep_from_ms
 
     async def _run_vad(self, samples: "np.ndarray") -> list[tuple[int, int]]:
         """Run FSMN-VAD, return list of (start_ms, end_ms)."""
@@ -499,19 +515,19 @@ class FunasrCpuClient:
         if session is None:
             return
         session.finished = True
-        # Flush the final open segment if any.
+        # Flush whatever remains in the (already-trimmed) buffer.
         import numpy as np
 
         samples = np.asarray(session.buffer, dtype=np.float32) / 32768.0
         if len(samples) > 1600:
             vad_segments = await self._run_vad(samples)
             for start_ms, end_ms in vad_segments:
-                if end_ms <= session.last_emitted_ms:
-                    continue
                 seg = self._slice(samples, start_ms, end_ms)
                 if len(seg) < 1600:
                     continue
-                yield await self._transcribe(session, seg, start_ms, end_ms)
+                abs_start = start_ms + session.buffer_offset_ms
+                abs_end = end_ms + session.buffer_offset_ms
+                yield await self._transcribe(session, seg, abs_start, abs_end)
         return
         yield  # async generator (matches protocol)
 
@@ -524,7 +540,9 @@ class _FunasrCpuSession:
     start_time: float = field(default_factory=time.monotonic)
     buffer: list = field(default_factory=list)  # int16 samples
     unprocessed: int = 0
-    last_emitted_ms: int = 0  # VAD end_ms of the last emitted segment
+    # Absolute ms offset of buffer[0] from session start. Grows as we trim
+    # already-transcribed audio from the front of the buffer.
+    buffer_offset_ms: int = 0
     finished: bool = False
 
 
