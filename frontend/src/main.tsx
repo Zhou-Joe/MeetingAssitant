@@ -14,6 +14,7 @@ import App from "./App";
 import MeetingList from "./pages/MeetingList";
 import LiveSession from "./pages/LiveSession";
 import MeetingDetail from "./pages/MeetingDetail";
+import Settings from "./pages/Settings";
 import "./styles/index.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
@@ -24,6 +25,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           <Route index element={<MeetingList />} />
           <Route path="live" element={<LiveSession />} />
           <Route path="meetings/:id" element={<MeetingDetail />} />
+          <Route path="settings" element={<Settings />} />
         </Route>
       </Routes>
     </BrowserRouter>

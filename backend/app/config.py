@@ -1,4 +1,13 @@
-"""Application configuration, all env-driven."""
+"""Configuration.
+
+Two layers:
+  - Static defaults (Settings class): read from env vars / .env at import time.
+  - Runtime overrides (runtime.py): read from the `settings` DB table, fall
+    back to these defaults. Mutated by the Settings UI.
+
+The split lets the app boot with sane defaults even before the DB exists,
+then pick up user-configured values once the DB is up.
+"""
 
 from pathlib import Path
 
@@ -13,18 +22,24 @@ class Settings(BaseSettings):
     # Database
     database_url: str = "sqlite:///./meetings.db"
 
-    # FunASR streaming ASR WebSocket server
+    # ── ASR ──────────────────────────────────────────────────────────────
+    # FunASR streaming ASR WebSocket server (NVIDIA host).
     funasr_ws_url: str = "ws://localhost:10095"
-    # When True, connect to real FunASR; when False, use StubAsrClient (Mac dev).
-    funasr_enabled: bool = False
+    # "stub"     — fake ASR for UI dev (no GPU needed)
+    # "funasr"   — real FunASR via the WS server above
+    # "funasr_cpu" — attempt FunASR on CPU (slow, for local testing)
+    asr_backend: str = "stub"
 
-    # vLLM OpenAI-compatible translation endpoint
-    vllm_base_url: str = "http://localhost:8000/v1"
-    vllm_model: str = "Qwen/Qwen2.5-7B-Instruct"
-    # When True, skip real vLLM calls (dev on Mac without GPU)
-    translator_enabled: bool = False
+    # ── Translation ──────────────────────────────────────────────────────
+    # OpenAI-compatible endpoint. Works for vLLM (GPU host) AND LM Studio
+    # (local). Default points at LM Studio on the LAN.
+    translator_base_url: str = "http://192.168.1.16:1234/v1"
+    translator_model: str = "lfm2.5-2.6b-mlx"
+    translator_api_key: str = "not-needed"  # LM Studio ignores it; vLLM too
+    # Master switch — set False to use the stub translator (no LLM needed)
+    translator_enabled: bool = True
 
-    # Audio storage
+    # ── Storage ──────────────────────────────────────────────────────────
     audio_storage_path: Path = Path("./audio")
 
 

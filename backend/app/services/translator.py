@@ -68,16 +68,25 @@ except Exception:  # pragma: no cover
 
 
 class VllmTranslator:
-    name = "vllm"
+    """OpenAI-compatible translator — works with vLLM (GPU) and LM Studio (local).
+
+    Reads its endpoint + model from runtime settings at construction, so the
+    Settings UI can switch it between LM Studio and vLLM without a restart.
+    """
+
+    name = "openai-compatible"
 
     def __init__(self) -> None:
         if AsyncOpenAI is None:  # pragma: no cover
-            raise RuntimeError("openai package required for VllmTranslator")
+            raise RuntimeError("openai package required for the translator")
+        from app import runtime
+
+        cfg = runtime.all_settings()
         self._client = AsyncOpenAI(
-            base_url=settings.vllm_base_url,
-            api_key="not-needed",  # vLLM local server doesn't check the key
+            base_url=cfg.get("translator_base_url", settings.translator_base_url),
+            api_key=cfg.get("translator_api_key", settings.translator_api_key),
         )
-        self._model = settings.vllm_model
+        self._model = cfg.get("translator_model", settings.translator_model)
 
     async def translate(self, text: str, source_lang: str) -> Optional[str]:
         if not text.strip():
@@ -111,5 +120,8 @@ _translator: Optional[Translator] = None
 def get_translator() -> Translator:
     global _translator
     if _translator is None:
-        _translator = VllmTranslator() if settings.translator_enabled else StubTranslator()
+        from app import runtime
+
+        enabled = runtime.get("translator_enabled")
+        _translator = VllmTranslator() if enabled else StubTranslator()
     return _translator

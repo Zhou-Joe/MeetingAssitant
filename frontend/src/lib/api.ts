@@ -34,6 +34,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
+export interface AppSettings {
+  asr_backend: string;
+  funasr_ws_url: string;
+  translator_enabled: boolean;
+  translator_base_url: string;
+  translator_model: string;
+  translator_api_key: string;
+}
+
+export interface TestResult {
+  ok: boolean;
+  detail: string;
+  sample?: string | null;
+}
+
 export const api = {
   health: () => request<{ status: string }>("/api/health"),
 
@@ -64,4 +79,16 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+
+  // Settings
+  getSettings: () => request<AppSettings>("/api/settings"),
+  updateSettings: (payload: Partial<AppSettings>) =>
+    request<AppSettings>("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  resetSettings: () =>
+    request<AppSettings>("/api/settings/reset", { method: "POST" }),
+  testTranslator: () =>
+    request<TestResult>("/api/settings/test-translator", { method: "POST" }),
 };

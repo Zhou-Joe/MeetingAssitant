@@ -72,3 +72,19 @@ class Voiceprint(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     speaker: Mapped["Speaker"] = relationship(back_populates="voiceprints")
+
+
+class Setting(Base):
+    """Key-value application settings, editable from the UI.
+
+    A single row keyed table — values are JSON-encoded strings so we can store
+    strings, bools, ints, etc. without a schema change per setting.
+    """
+
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )

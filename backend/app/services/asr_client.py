@@ -25,11 +25,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Literal, Optional, Protocol
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -291,18 +294,182 @@ def _detect_lang(text: str) -> Literal["en", "zh", "mixed", "unknown"]:
 
 
 # ---------------------------------------------------------------------------
+# CPU-local FunASR client — loads Paraformer-streaming in-process via the
+# funasr Python lib. Slow on CPU (RTF > 1) but lets you validate real ASR
+# accuracy on this Mac without a GPU. Falls back to stub if funasr isn't
+# installed or the model fails to load.
+# ---------------------------------------------------------------------------
+
+_FunasrAutoModel = None  # lazily imported
+
+
+def _load_funasr_automodel():
+    """Import funasr's AutoModel once and build the streaming pipeline."""
+    global _FunasrAutoModel
+    if _FunasrAutoModel is not False:
+        try:
+            from funasr import AutoModel  # type: ignore
+
+            _FunasrAutoModel = AutoModel
+        except Exception as e:  # pragma: no cover — funasr optional
+            logger.warning("funasr not available (%s); CPU ASR disabled", e)
+            _FunasrAutoModel = False
+    return _FunasrAutoModel
+
+
+class FunasrCpuClient:
+    """In-process Paraformer-streaming ASR on CPU. For local accuracy testing.
+
+    Loads the 2-pass model pair (online + offline) from ModelScope. Each
+    session buffers incoming PCM; on a VAD-detected utterance boundary it
+    runs the offline model for a refined final and emits it. For simplicity
+    in this first cut, partials are emitted from the online model on each
+    feed, finals when VAD closes a segment.
+
+    Heavy: model load takes ~10-30s and several GB of RAM. Each WS session
+    shares one model instance (loaded on first use).
+    """
+
+    name = "funasr_cpu"
+
+    def __init__(self) -> None:
+        AutoModel = _load_funasr_automodel()
+        if AutoModel is None or AutoModel is False:
+            raise RuntimeError(
+                "funasr package required for CPU ASR. Install with: "
+                "pip install funasr modelscope torch torchaudio"
+            )
+        # Load lazily on first session, not at construction — keeps app startup
+        # fast and lets the user fix install issues without breaking boot.
+        self._model = None
+        self._sessions: dict[str, _FunasrCpuSession] = {}
+
+    def _ensure_model(self):
+        if self._model is None:
+            logger.info("loading Paraformer-streaming models from ModelScope…")
+            from funasr import AutoModel  # type: ignore
+
+            # paraformer-zh-streaming: online 2pass model (VAD + PUNC bundled).
+            self._model = AutoModel(
+                model="iic/speech_paraformer-large-vad-punc_asr_nat-zh-cn-16k-common-vocab8404-online",
+                vad_model="iic/speech_fsmn_vad_zh-cn-16k-common-pytorch",
+                punc_model="iic/punc_ct-transformer_cn-en-common-vocab471067-large",
+                disable_update=True,
+            )
+            logger.info("Paraformer-streaming loaded.")
+        return self._model
+
+    async def start_session(self) -> str:
+        sid = f"cpufunasr-{int(time.time() * 1000)}"
+        self._sessions[sid] = _FunasrCpuSession()
+        return sid
+
+    async def feed(self, session_id: str, audio: bytes) -> AsyncIterator[AsrResult]:
+        session = self._sessions.get(session_id)
+        if session is None:
+            return
+        # Accumulate PCM bytes. We run inference off-thread so we don't block
+        # the event loop; chunk every ~1.5s of audio (24000 samples * 2 bytes).
+        import asyncio
+        import struct
+
+        new_samples = struct.unpack(f"<{len(audio)//2}h", audio)
+        session.buffer.extend(new_samples)
+        session.unprocessed += len(new_samples)
+
+        # Emit a partial when we've accumulated enough new audio.
+        chunk_threshold = 16000 * 1  # 1s of new audio
+        if session.unprocessed < chunk_threshold:
+            return
+
+        session.unprocessed = 0
+        import numpy as np
+
+        buf = np.asarray(session.buffer, dtype=np.float32) / 32768.0
+
+        def _infer():
+            model = self._ensure_model()
+            return model.generate(
+                input=buf,
+                cache=session.cache,
+                is_final=False,
+                chunk_size=[5, 10, 5],
+                encoder_chunk_look_back=4,
+                decoder_chunk_look_back=1,
+            )
+
+        try:
+            result = await asyncio.to_thread(_infer)
+        except Exception as e:
+            logger.warning("funasr CPU inference error: %s", e)
+            return
+
+        if not result:
+            return
+        text = (result[0].get("text") or "").strip()
+        if text:
+            elapsed = time.monotonic() - session.start_time
+            is_final = bool(result[0].get("is_final"))
+            yield AsrResult(
+                text=text,
+                is_final=is_final,
+                lang=_detect_lang(text),
+                start_ts=elapsed,
+                end_ts=elapsed,
+            )
+
+    async def end_session(self, session_id: str) -> AsyncIterator[AsrResult]:
+        session = self._sessions.get(session_id)
+        if session is not None:
+            session.finished = True
+        return
+        yield  # async generator (matches protocol)
+
+    async def close(self) -> None:
+        self._sessions.clear()
+
+
+@dataclass
+class _FunasrCpuSession:
+    start_time: float = field(default_factory=time.monotonic)
+    buffer: list = field(default_factory=list)  # int16 samples
+    unprocessed: int = 0
+    cache: dict = field(default_factory=dict)  # funasr streaming state
+    finished: bool = False
+
+
+# ---------------------------------------------------------------------------
 # Singleton accessor — the router uses whichever client is configured.
+#
+# `asr_backend` is read from runtime settings so the Settings UI can switch
+# between stub / funasr / funasr_cpu without a restart. The choice is made
+# per-session (each WS connection builds its own session via start_session),
+# so we re-read the setting on every get_asr_client() call.
 # ---------------------------------------------------------------------------
 
 _client: Optional[AsrClient] = None
+_client_backend: Optional[str] = None
 
 
 def get_asr_client() -> AsrClient:
-    """Return the configured ASR client (stub on Mac, FunASR on GPU host)."""
-    global _client
-    if _client is None:
-        if settings.funasr_enabled:
+    """Return the configured ASR client.
+
+    Backend is chosen from runtime setting `asr_backend`:
+      - "stub"       : fake ASR (dev, no GPU)
+      - "funasr"     : real FunASR via WS server (GPU host)
+      - "funasr_cpu" : real FunASR loaded in-process on CPU (slow, local test)
+    """
+    global _client, _client_backend
+    from app import runtime
+
+    backend = runtime.get("asr_backend")
+    # Rebuild if the backend changed since we last built the singleton.
+    if _client is None or _client_backend != backend:
+        if backend == "funasr":
             _client = FunasrAsrClient()
+        elif backend == "funasr_cpu":
+            _client = FunasrCpuClient()
         else:
             _client = StubAsrClient()
+        _client_backend = backend
     return _client

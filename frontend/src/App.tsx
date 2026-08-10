@@ -51,6 +51,16 @@ export default function App() {
                 Live
               </span>
             </NavLink>
+            <NavLink
+              to="/settings"
+              className={({ isActive }) =>
+                `transition-colors ${
+                  isActive ? "text-bone" : "text-ash hover:text-bone"
+                }`
+              }
+            >
+              Settings
+            </NavLink>
           </nav>
         </div>
       </header>
