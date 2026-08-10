@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAudioCapture } from "../hooks/useAudioCapture";
 import { useLiveTranscript } from "../hooks/useLiveTranscript";
+import { api } from "../lib/api";
 import TranscriptEntry from "../components/TranscriptEntry";
 
 /**
@@ -16,6 +17,12 @@ export default function LiveSession() {
   const [title, setTitle] = useState("");
   const [elapsed, setElapsed] = useState(0); // seconds
   const [audioSource, setAudioSource] = useState<"mic" | "display">("mic");
+  // Post-session: title editing + summary
+  const [savedTitle, setSavedTitle] = useState("");
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [summary, setSummary] = useState<string | null>(null);
+  const [summarizing, setSummarizing] = useState(false);
 
   const { finals, partial, meetingId, status, error, connect, disconnect, sendAudio } =
     useLiveTranscript(title || "Untitled session");
@@ -43,6 +50,46 @@ export default function LiveSession() {
   const end = () => {
     stopCapture();
     disconnect();
+    setSavedTitle(title || "Untitled session");
+  };
+
+  // Post-session: rename the meeting.
+  const saveTitle = async () => {
+    if (!meetingId || titleDraft.trim() === savedTitle) {
+      setEditingTitle(false);
+      return;
+    }
+    try {
+      await api.updateMeeting(meetingId, { title: titleDraft.trim() });
+      setSavedTitle(titleDraft.trim());
+      setTitle(titleDraft.trim());
+    } catch {
+      setTitleDraft(savedTitle);
+    }
+    setEditingTitle(false);
+  };
+
+  // Post-session: generate summary.
+  const runSummary = async () => {
+    if (!meetingId) return;
+    setSummarizing(true);
+    try {
+      const res = await api.summarizeMeeting(meetingId);
+      setSummary(res.summary);
+    } catch {
+      setSummary("Summary failed — is the translator endpoint configured?");
+    } finally {
+      setSummarizing(false);
+    }
+  };
+
+  // Reset everything for a new recording.
+  const reset = () => {
+    setSummary(null);
+    setSavedTitle("");
+    setEditingTitle(false);
+    // Reload to clear hook state (finals, WS) cleanly.
+    window.location.reload();
   };
 
   // Autoscroll the transcript to the latest entry as it arrives.
@@ -237,15 +284,85 @@ export default function LiveSession() {
         <div ref={bottomRef} />
       </section>
 
-      {/* ── Post-session link ── */}
+      {/* ── Post-session panel: playback, rename, summary ── */}
       {meetingId && !running && finals.length > 0 && (
         <div className="mt-8 pt-6 border-t border-rule">
-          <Link
-            to={`/meetings/${meetingId}`}
-            className="inline-flex items-center gap-2 text-sm text-jade hover:text-bone transition"
-          >
-            Review & edit saved meeting →
-          </Link>
+          <div className="rounded-md border border-rule bg-carbon/50 p-4">
+            <div className="flex items-center justify-between mb-3">
+              <span className="instrument text-jade">● Recording complete</span>
+              <span className="instrument text-ash">meeting #{meetingId}</span>
+            </div>
+
+            {/* Editable title */}
+            <div className="mb-3">
+              {editingTitle ? (
+                <input
+                  autoFocus
+                  value={titleDraft}
+                  onChange={(e) => setTitleDraft(e.target.value)}
+                  onBlur={saveTitle}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") saveTitle();
+                    if (e.key === "Escape") {
+                      setTitleDraft(savedTitle);
+                      setEditingTitle(false);
+                    }
+                  }}
+                  className="w-full bg-transparent border-b border-ember font-display text-xl focus:outline-none py-1"
+                />
+              ) : (
+                <button
+                  onClick={() => {
+                    setTitleDraft(savedTitle);
+                    setEditingTitle(true);
+                  }}
+                  className="font-display text-xl text-bone hover:text-ember transition text-left"
+                  title="Click to rename"
+                >
+                  {savedTitle} <span className="text-ash text-sm">✎</span>
+                </button>
+              )}
+            </div>
+
+            {/* Audio playback */}
+            <audio
+              controls
+              preload="none"
+              src={`/api/audio/${meetingId}`}
+              className="w-full mb-3"
+            />
+
+            {/* Summary */}
+            {summary && (
+              <div className="mb-3 rounded bg-ink/50 p-3">
+                <span className="instrument text-ash block mb-1">Summary</span>
+                <p className="text-sm text-bone whitespace-pre-wrap">{summary}</p>
+              </div>
+            )}
+
+            {/* Actions */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={runSummary}
+                disabled={summarizing}
+                className="rounded border border-rule bg-carbon px-3 py-1.5 text-sm text-bone hover:bg-soot disabled:opacity-50 transition"
+              >
+                {summarizing ? "Summarizing…" : summary ? "Re-summarize" : "Summarize"}
+              </button>
+              <button
+                onClick={reset}
+                className="rounded bg-ember px-3 py-1.5 text-sm font-medium text-ink hover:brightness-110 transition"
+              >
+                ● New recording
+              </button>
+              <Link
+                to={`/meetings/${meetingId}`}
+                className="ml-auto text-sm text-jade hover:text-bone transition"
+              >
+                Full detail view →
+              </Link>
+            </div>
+          </div>
         </div>
       )}
     </div>
