@@ -32,9 +32,10 @@ const RULE_BY_LANG: Record<string, string> = {
 interface Props {
   utterance: FinalUtterance;
   index: number; // 1-based display index
+  showTranslation?: boolean;
 }
 
-export default function TranscriptEntry({ utterance, index }: Props) {
+export default function TranscriptEntry({ utterance, index, showTranslation = true }: Props) {
   const { text, lang, translation } = utterance;
   return (
     <li className="group flex gap-4 py-4">
@@ -53,12 +54,14 @@ export default function TranscriptEntry({ utterance, index }: Props) {
       {/* content */}
       <div className="flex-1 min-w-0">
         <p className="text-bone">{text}</p>
-        {translation ? (
-          <p className="mt-1 text-ash">{translation}</p>
-        ) : (
-          <p className="mt-1 text-ash/50 italic text-sm">
-            translating…
-          </p>
+        {showTranslation && (
+          translation ? (
+            <p className="mt-1 text-ash">{translation}</p>
+          ) : (
+            <p className="mt-1 text-ash/50 italic text-sm">
+              translating…
+            </p>
+          )
         )}
       </div>
 

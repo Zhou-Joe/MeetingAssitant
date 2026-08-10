@@ -17,6 +17,8 @@ export default function LiveSession() {
   const [title, setTitle] = useState("");
   const [elapsed, setElapsed] = useState(0); // seconds
   const [audioSource, setAudioSource] = useState<"mic" | "display">("mic");
+  const [showTranslation, setShowTranslation] = useState(true);
+  // Post-session: title editing + summary
   // Post-session: title editing + summary
   const [savedTitle, setSavedTitle] = useState("");
   const [editingTitle, setEditingTitle] = useState(false);
@@ -213,6 +215,19 @@ export default function LiveSession() {
             </div>
           )}
 
+          {/* Translation toggle */}
+          <button
+            onClick={() => setShowTranslation((v) => !v)}
+            className={`rounded px-2 py-1 text-xs font-medium transition ${
+              showTranslation
+                ? "bg-jade/20 text-jade border border-jade/40"
+                : "border border-rule text-ash hover:text-bone"
+            }`}
+            title="Show/hide translations"
+          >
+            {showTranslation ? "译 ON" : "译 OFF"}
+          </button>
+
           <div className="flex-1" />
 
           {/* Primary action */}
@@ -253,9 +268,20 @@ export default function LiveSession() {
           <EmptyState running={running} />
         )}
 
+        {/* Show only the latest 10 to keep the page from growing unbounded. */}
+        {finals.length > 10 && (
+          <p className="instrument text-ash/60 pb-2">
+            showing latest 10 of {finals.length} · stop to see the full transcript
+          </p>
+        )}
         <ol>
-          {finals.map((u, i) => (
-            <TranscriptEntry key={u.utterance_id} utterance={u} index={i + 1} />
+          {finals.slice(-10).map((u, i) => (
+            <TranscriptEntry
+              key={u.utterance_id}
+              utterance={u}
+              index={finals.length - 10 + i + 1}
+              showTranslation={showTranslation}
+            />
           ))}
         </ol>
 
