@@ -95,6 +95,12 @@ export default function MeetingList() {
                       timeStyle: "short",
                     })}
                   </span>
+                  {m.summary && (
+                    <span className="block mt-1 text-sm text-ash/60 truncate">
+                      {m.summary.replace(/[*\n]/g, " ").trim().slice(0, 80)}
+                      {m.summary.length > 80 ? "…" : ""}
+                    </span>
+                  )}
                 </span>
                 <StatusBadge status={m.status} />
               </Link>

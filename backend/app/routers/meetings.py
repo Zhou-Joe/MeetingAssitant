@@ -27,6 +27,7 @@ class MeetingOut(BaseModel):
     started_at: datetime
     ended_at: Optional[datetime]
     status: str
+    summary: Optional[str] = None
 
     model_config = {"from_attributes": True}
 

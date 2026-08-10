@@ -169,6 +169,14 @@ export default function LiveSession() {
             <span className="instrument shrink-0">…</span>
           </div>
         )}
+
+        {/* Listening indicator — shows between utterances so the screen isn't dead */}
+        {running && (
+          <div className="flex items-center gap-2 py-3 text-ash/50">
+            <span className="inline-block h-1.5 w-1.5 rounded-full bg-ember animate-ember-pulse" />
+            <span className="instrument">listening</span>
+          </div>
+        )}
         <div ref={bottomRef} />
       </section>
 
@@ -188,15 +196,27 @@ export default function LiveSession() {
 }
 
 function EmptyState({ running }: { running: boolean }) {
+  if (running) {
+    return (
+      <div className="py-16 text-center">
+        {/* pulsing mic indicator — shows the app is alive and listening */}
+        <div className="flex items-center justify-center gap-1.5 mb-4">
+          <span className="inline-block h-2 w-2 rounded-full bg-ember animate-ember-pulse" />
+          <span className="inline-block h-2 w-2 rounded-full bg-ember/60 animate-ember-pulse [animation-delay:200ms]" />
+          <span className="inline-block h-2 w-2 rounded-full bg-ember/30 animate-ember-pulse [animation-delay:400ms]" />
+        </div>
+        <p className="font-display italic text-lg text-ash">Listening…</p>
+        <p className="instrument mt-2 text-ash/70">
+          speak naturally — text appears after each pause
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="py-16 text-center">
-      <p className="font-display italic text-lg text-ash">
-        {running ? "Listening…" : "Nothing recorded yet."}
-      </p>
+      <p className="font-display italic text-lg text-ash">Nothing recorded yet.</p>
       <p className="instrument mt-2 text-ash/70">
-        {running
-          ? "speak — partial transcript appears here"
-          : "set a title and press start"}
+        set a title and press start
       </p>
     </div>
   );
