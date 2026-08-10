@@ -138,19 +138,29 @@ async def stream(
     async def handle_result(result: AsrResult) -> None:
         nonlocal seq
         if result.is_final:
+            if not result.text:
+                return  # skip empty finals (e.g. VAD boundary with no speech)
             seq += 1
             payload = await _persist_and_translate(meeting_id, result, seq)
-            await ws.send_json(payload)
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                # Client may have disconnected during the post-session flush.
+                # Persist still happened; don't let this abort remaining flushes.
+                logger.info("ws send failed (client gone?) — utterance still persisted")
         else:
-            await ws.send_json(
-                {
-                    "type": "partial",
-                    "text": result.text,
-                    "lang": result.lang,
-                    "start_ts": result.start_ts,
-                    "end_ts": result.end_ts,
-                }
-            )
+            try:
+                await ws.send_json(
+                    {
+                        "type": "partial",
+                        "text": result.text,
+                        "lang": result.lang,
+                        "start_ts": result.start_ts,
+                        "end_ts": result.end_ts,
+                    }
+                )
+            except Exception:
+                pass
 
     try:
         while True:

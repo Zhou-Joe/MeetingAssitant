@@ -20,8 +20,8 @@ const DEFAULTS: AppSettings = {
 
 const ASR_OPTIONS = [
   { value: "stub", label: "Stub (fake transcript, no GPU)" },
-  { value: "funasr_cpu", label: "FunASR on CPU (slow, local test)" },
-  { value: "funasr", label: "FunASR via WebSocket server (GPU)" },
+  { value: "funasr_cpu", label: "SenseVoice on CPU (real, local — recommended for this Mac)" },
+  { value: "funasr", label: "FunASR via WebSocket server (GPU host)" },
 ];
 
 export default function Settings() {
