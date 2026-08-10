@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db import Base, engine
-from app.routers import meetings, settings_router, stream
+from app.routers import meetings, settings_router, speakers, stream
 
 
 @asynccontextmanager
@@ -39,6 +39,7 @@ app.add_middleware(
 app.include_router(meetings.router)
 app.include_router(stream.router)
 app.include_router(settings_router.router)
+app.include_router(speakers.router)
 
 
 @app.get("/api/health")

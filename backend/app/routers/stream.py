@@ -23,11 +23,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import wave
+from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.db import SessionLocal
 from app.models import Meeting, Utterance
 from app.services.asr_client import AsrResult, get_asr_client
@@ -35,6 +38,23 @@ from app.services.translator import get_translator
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _audio_path_for(meeting_id: int) -> Path:
+    """Where to save the meeting's mixed-down audio for post-processing."""
+    settings.audio_storage_path.mkdir(parents=True, exist_ok=True)
+    return settings.audio_storage_path / f"meeting-{meeting_id}.wav"
+
+
+def _write_wav(path: Path, pcm_samples: list, sample_rate: int = 16000) -> None:
+    """Write accumulated int16 samples to a 16kHz mono WAV."""
+    import struct
+
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(struct.pack(f"<{len(pcm_samples)}h", *pcm_samples))
 
 
 async def _persist_and_translate(
@@ -134,6 +154,7 @@ async def stream(
     )
 
     seq = 0  # utterance sequence counter for this meeting
+    audio_buffer: list[int] = []  # accumulated int16 samples for diarization
 
     async def handle_result(result: AsrResult) -> None:
         nonlocal seq
@@ -171,6 +192,10 @@ async def stream(
                 # ignore text frames (control messages) for now
                 continue
             audio = msg["bytes"]
+            # Accumulate raw PCM for post-meeting diarization.
+            import struct
+
+            audio_buffer.extend(struct.unpack(f"<{len(audio)//2}h", audio))
             async for result in asr.feed(session_id, audio):
                 await handle_result(result)
     except WebSocketDisconnect:
@@ -188,6 +213,23 @@ async def stream(
                 await handle_result(result)
         except Exception as e:
             logger.warning("end_session flush failed: %s", e)
+        # Save accumulated audio for post-meeting diarization.
+        if audio_buffer:
+            try:
+                audio_path = _audio_path_for(meeting_id)
+                _write_wav(audio_path, audio_buffer)
+                # Persist the path on the meeting row.
+                db = SessionLocal()
+                try:
+                    m = db.get(Meeting, meeting_id)
+                    if m is not None:
+                        m.audio_path = str(audio_path)
+                        db.commit()
+                finally:
+                    db.close()
+                logger.info("saved %d samples to %s", len(audio_buffer), audio_path)
+            except Exception as e:
+                logger.warning("audio save failed: %s", e)
         await _mark_meeting_done(meeting_id)
         try:
             await ws.close()

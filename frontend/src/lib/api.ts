@@ -23,6 +23,19 @@ export interface Utterance {
   is_final: boolean;
 }
 
+export interface Speaker {
+  id: number;
+  name: string;
+  color: string;
+  voiceprint_count?: number;
+}
+
+export interface DiarizeResult {
+  meeting_id: number;
+  utterances_labeled: number;
+  speakers: string[];
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     headers: { "Content-Type": "application/json" },
@@ -79,6 +92,32 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+
+  // Diarization
+  diarizeMeeting: (meetingId: number) =>
+    request<DiarizeResult>(`/api/meetings/${meetingId}/diarize`, {
+      method: "POST",
+    }),
+
+  // Speakers + voiceprint enrollment
+  listSpeakers: () => request<Speaker[]>("/api/speakers"),
+  createSpeaker: (name: string, color?: string) =>
+    request<Speaker>("/api/speakers", {
+      method: "POST",
+      body: JSON.stringify({ name, color }),
+    }),
+  deleteSpeaker: (id: number) =>
+    request<void>(`/api/speakers/${id}`, { method: "DELETE" }),
+  enrollVoiceprint: (speakerId: number, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return fetch(`/api/speakers/${speakerId}/enroll`, { method: "POST", body: form }).then(
+      (r) => {
+        if (!r.ok) throw new Error(`${r.status}`);
+        return r.json() as Promise<Speaker>;
+      }
+    );
+  },
 
   // Settings
   getSettings: () => request<AppSettings>("/api/settings"),

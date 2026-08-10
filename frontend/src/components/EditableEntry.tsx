@@ -134,7 +134,10 @@ export default function EditableEntry({ utterance, index, onChange }: Props) {
         )}
       </div>
 
-      <div className="shrink-0 pt-1">
+      <div className="shrink-0 pt-1 flex flex-col items-end gap-1">
+        {utterance.speaker_label && (
+          <span className="text-2xs font-mono text-jade">{utterance.speaker_label}</span>
+        )}
         <span className="instrument">{LANG_LABEL[utterance.lang] ?? "—"}</span>
       </div>
     </li>

@@ -119,3 +119,34 @@ def update_utterance(
     db.commit()
     db.refresh(utt)
     return utt
+
+
+@router.post("/{meeting_id}/diarize")
+async def diarize_meeting(meeting_id: int, db: Session = Depends(get_db)) -> dict:
+    """Run speaker diarization on the meeting's saved audio.
+
+    Segments the audio, clusters speakers, and assigns speaker labels to each
+    utterance. If voiceprints are enrolled, clusters are matched to known names.
+    Returns a summary of speakers found.
+    """
+    import asyncio
+    import logging
+
+    from app.services.diarizer import diarize_meeting as run_diarization
+
+    logger = logging.getLogger(__name__)
+    meeting = db.get(Meeting, meeting_id)
+    if meeting is None:
+        raise HTTPException(404, "Meeting not found")
+    if not meeting.audio_path:
+        raise HTTPException(400, "No audio saved for this meeting.")
+
+    # Run in a thread so we don't block the event loop (CPU-heavy).
+    labels = await asyncio.to_thread(run_diarization, meeting_id, meeting.audio_path)
+    # Count distinct speakers
+    speakers = sorted(set(labels.values())) if labels else []
+    return {
+        "meeting_id": meeting_id,
+        "utterances_labeled": len(labels),
+        "speakers": speakers,
+    }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
-import { api, type Meeting, type Utterance } from "../lib/api";
+import { api, type Meeting, type Utterance, type DiarizeResult } from "../lib/api";
 import { downloadExport, type ExportFormat } from "../lib/export";
 import EditableEntry from "../components/EditableEntry";
 
@@ -28,6 +28,9 @@ export default function MeetingDetail() {
 
   // Export menu
   const [exportOpen, setExportOpen] = useState(false);
+  // Diarization
+  const [diarizing, setDiarizing] = useState(false);
+  const [diarizeMsg, setDiarizeMsg] = useState<string | null>(null);
 
   // Search within this meeting's transcript
   const [query, setQuery] = useState("");
@@ -88,6 +91,24 @@ export default function MeetingDetail() {
   const doExport = (format: ExportFormat) => {
     if (meeting) downloadExport(format, meeting, utterances);
     setExportOpen(false);
+  };
+
+  const runDiarize = async () => {
+    setDiarizing(true);
+    setDiarizeMsg(null);
+    try {
+      const result: DiarizeResult = await api.diarizeMeeting(meetingId);
+      setDiarizeMsg(
+        `Labeled ${result.utterances_labeled} utterances · speakers: ${result.speakers.join(", ")}`
+      );
+      // Reload utterances to show the new speaker labels.
+      const us = await api.listUtterances(meetingId);
+      setUtterances(us);
+    } catch (e: any) {
+      setDiarizeMsg(e.message || "Diarization failed");
+    } finally {
+      setDiarizing(false);
+    }
   };
 
   if (loading) {
@@ -195,12 +216,27 @@ export default function MeetingDetail() {
         </div>
 
         <button
+          onClick={runDiarize}
+          disabled={diarizing}
+          className="rounded border border-jade/50 bg-carbon px-3 py-1.5 text-sm text-jade hover:bg-soot disabled:opacity-50 transition"
+          title="Segment audio, cluster speakers, label each utterance"
+        >
+          {diarizing ? "Diarizing…" : "Identify speakers"}
+        </button>
+
+        <button
           onClick={deleteMeeting}
           className="rounded border border-rule bg-carbon px-3 py-1.5 text-sm text-ash hover:text-ember hover:border-ember/50 transition"
         >
           Delete
         </button>
       </div>
+
+      {diarizeMsg && (
+        <p className={`text-sm mb-2 ${diarizeMsg.includes("failed") ? "text-ember" : "text-jade"}`}>
+          {diarizeMsg}
+        </p>
+      )}
 
       {/* ── Transcript ── */}
       {utterances.length === 0 ? (
