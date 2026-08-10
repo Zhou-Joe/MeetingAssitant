@@ -2,4 +2,83 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Phase 1-2: design tokens (colors, typography) added via frontend-design skill. */
+/*
+  Base layer — sets the warm-dark "tape deck" workbench surface.
+  Everything derives from the tailwind.config tokens; do not introduce ad-hoc
+  hex values in components.
+*/
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-ink text-bone font-sans antialiased;
+    /* The transcription view is read for long stretches — generous line height. */
+    line-height: 1.55;
+    font-feature-settings: "ss01", "cv01"; /* Inter: single-storey a, cleaner digits */
+  }
+
+  /* Selection: subtle ember tint, not a hard invert. */
+  ::selection {
+    background-color: rgba(232, 155, 76, 0.28);
+    color: theme("colors.bone");
+  }
+
+  /* Headings: display serif, optical-size tuned for larger use. */
+  h1,
+  h2,
+  h3 {
+    @apply font-display;
+    font-optical-sizing: auto;
+  }
+
+  /* Focus ring: ember, but quiet. Visible for keyboard users only. */
+  :focus-visible {
+    outline: 2px solid theme("colors.ember");
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  /* Scrollbar — slim, in-palette. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: theme("colors.soot") transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: theme("colors.soot");
+    border-radius: 4px;
+  }
+
+  /* Respect reduced-motion: kill the pulse/blink animations. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
+}
+
+/*
+  Instrument — small all-caps label utility, like a hardware legend.
+  Used sparingly on language tags, REC status, section eyebrows.
+*/
+@layer components {
+  .instrument {
+    @apply font-mono text-2xs uppercase tracking-instrument text-ash;
+  }
+}

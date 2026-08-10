@@ -1,22 +1,42 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAudioCapture } from "../hooks/useAudioCapture";
 import { useLiveTranscript } from "../hooks/useLiveTranscript";
+import TranscriptEntry from "../components/TranscriptEntry";
+
+/**
+ * LiveSession — the recording booth.
+ *
+ * Layout: a centered column. A tape-deck-style control strip up top (REC
+ * indicator + elapsed timer + start/stop), then the bilingual transcript
+ * stream below. The whole job of this page is "watch two languages arrive".
+ */
 
 export default function LiveSession() {
-  const [title, setTitle] = useState("Live session");
+  const [title, setTitle] = useState("");
+  const [elapsed, setElapsed] = useState(0); // seconds
 
   const { finals, partial, meetingId, status, error, connect, disconnect, sendAudio } =
-    useLiveTranscript(title);
+    useLiveTranscript(title || "Untitled session");
 
-  // Audio frames flow straight into the WS.
   const { start: startMic, stop: stopMic, status: micStatus, error: micError } =
     useAudioCapture(sendAudio);
 
-  // Once the user starts, open the WS and the mic together.
-  const begin = async () => {
+  const running = status === "live" || status === "connecting";
+
+  // Elapsed timer — runs only while live.
+  useEffect(() => {
+    if (status !== "live") return;
+    const id = setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [status]);
+  useEffect(() => {
+    if (!running) setElapsed(0);
+  }, [running]);
+
+  const begin = () => {
     connect();
-    // Give the WS a beat to open before we start streaming audio.
+    // give the socket a beat to open before audio starts flowing
     setTimeout(() => void startMic(), 300);
   };
   const end = () => {
@@ -24,113 +44,169 @@ export default function LiveSession() {
     disconnect();
   };
 
-  const running = status === "live" || status === "connecting";
+  // Autoscroll the transcript to the latest entry as it arrives.
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [finals.length, partial]);
 
   return (
-    <div className="max-w-3xl mx-auto">
-      <div className="flex items-center justify-between mb-4">
-        <h1 className="text-xl font-semibold">Live session</h1>
-        {meetingId && (
-          <Link
-            to={`/meetings/${meetingId}`}
-            className="text-sm text-blue-600 hover:underline"
-          >
-            View saved meeting →
-          </Link>
+    <div className="mx-auto max-w-transcript w-full px-6 py-8">
+      {/* ── Header: title input (pre-roll) or session summary (live) ── */}
+      <header className="mb-6">
+        {!running ? (
+          <label className="block">
+            <span className="instrument block mb-2">Session title</span>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. 季度回顾 · Quarterly review"
+              className="w-full bg-transparent border-b border-rule focus:border-ember py-2 font-display text-2xl placeholder:text-ash/50 focus:outline-none transition-colors"
+            />
+          </label>
+        ) : (
+          <div>
+            <h1 className="font-display text-2xl tracking-tightish">
+              {title || "Untitled session"}
+            </h1>
+            <p className="instrument mt-1 text-ash">
+              {meetingId ? `meeting #${meetingId}` : "starting…"}
+            </p>
+          </div>
         )}
-      </div>
+      </header>
 
-      {/* Setup / controls */}
-      <div className="mb-6 rounded-lg border border-neutral-200 p-4 bg-white">
-        <label className="block text-sm font-medium text-neutral-700 mb-1">
-          Meeting title
-        </label>
-        <input
-          type="text"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          disabled={running}
-          className="w-full rounded-md border border-neutral-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-900 disabled:bg-neutral-100"
-        />
+      {/* ── Tape-deck control strip ── */}
+      <div className="sticky top-0 z-10 -mx-6 px-6 py-3 mb-6 bg-ink/90 backdrop-blur-sm border-b border-rule">
+        <div className="flex items-center gap-4">
+          {/* REC indicator */}
+          <div className="flex items-center gap-2">
+            <span
+              className={`inline-block h-2.5 w-2.5 rounded-full ${
+                running ? "bg-ember animate-ember-pulse" : "bg-ember-dim"
+              }`}
+              aria-hidden
+            />
+            <span className="instrument text-bone">
+              {running ? "REC" : "READY"}
+            </span>
+          </div>
 
-        <div className="mt-4 flex items-center gap-3">
+          {/* Elapsed timer */}
+          <span className="font-mono text-sm tabular-nums text-ash">
+            {formatElapsed(elapsed)}
+          </span>
+
+          {/* Mic state */}
+          <span className="instrument text-ash/70 hidden sm:inline">
+            {micStatus === "active"
+              ? "mic on"
+              : micStatus === "denied"
+                ? "mic denied"
+                : micStatus === "requesting"
+                  ? "requesting mic…"
+                  : ""}
+          </span>
+
+          <div className="flex-1" />
+
+          {/* Primary action */}
           {!running ? (
             <button
               onClick={begin}
-              className="rounded-md bg-red-600 px-5 py-2 text-sm font-medium text-white hover:bg-red-700"
+              className="inline-flex items-center gap-2 rounded-md bg-ember px-4 py-2 text-sm font-medium text-ink hover:brightness-110 transition"
             >
-              ● Start recording
+              <span className="inline-block h-2 w-2 rounded-full bg-ink" aria-hidden />
+              Start recording
             </button>
           ) : (
             <button
               onClick={end}
-              className="rounded-md bg-neutral-900 px-5 py-2 text-sm font-medium text-white hover:bg-neutral-700"
+              className="inline-flex items-center gap-2 rounded-md border border-rule bg-carbon px-4 py-2 text-sm font-medium text-bone hover:bg-soot transition"
             >
-              ■ Stop
+              <span className="inline-block h-2.5 w-2.5 bg-bone" aria-hidden />
+              Stop
             </button>
           )}
-          <span className="text-sm text-neutral-500">
-            {status === "connecting" && "Connecting…"}
-            {status === "live" && (
-              <span className="flex items-center gap-1.5">
-                <span className="inline-block h-2 w-2 rounded-full bg-red-500 animate-pulse" />
-                Live
-                {micStatus === "active" && " · mic on"}
-              </span>
-            )}
-            {status === "closed" && "Stopped"}
-          </span>
         </div>
 
         {(error || micError) && (
-          <p className="mt-3 text-sm text-red-600">
+          <p className="mt-2 text-sm text-ember">
             {error || micError}
             {micStatus === "denied" &&
-              " — allow microphone access in your browser."}
-          </p>
-        )}
-        {micStatus === "denied" && (
-          <p className="mt-1 text-xs text-neutral-500">
-            Tip: the demo can still show transcript if you keep mic denied — but
-            on a dev machine with the stub ASR, audio content is ignored anyway.
+              " — allow microphone access in your browser settings."}
           </p>
         )}
       </div>
 
-      {/* Live transcript */}
-      <div className="rounded-lg border border-neutral-200 bg-white p-4 min-h-[300px]">
-        <h2 className="text-sm font-medium text-neutral-500 mb-3">Transcript</h2>
-
+      {/* ── Transcript stream ── */}
+      <section
+        aria-label="Transcript"
+        className="min-h-[40vh]"
+      >
         {finals.length === 0 && !partial && (
-          <p className="text-neutral-400 text-sm">
-            Transcript will appear here once the session starts.
-          </p>
+          <EmptyState running={running} />
         )}
 
-        <ul className="space-y-3">
-          {finals.map((u) => (
-            <li key={u.utterance_id} className="border-l-2 border-neutral-200 pl-3">
-              <div className="text-neutral-900">{u.text}</div>
-              {u.translation && (
-                <div className="text-neutral-500 text-sm mt-0.5">
-                  {u.translation}
-                </div>
-              )}
-              <span className="inline-block mt-1 text-[10px] uppercase tracking-wide text-neutral-400">
-                {u.lang}
-              </span>
-            </li>
+        <ol>
+          {finals.map((u, i) => (
+            <TranscriptEntry key={u.utterance_id} utterance={u} index={i + 1} />
           ))}
-        </ul>
+        </ol>
 
-        {/* In-flight partial */}
+        {/* In-flight partial — the live writing cursor */}
         {partial && (
-          <div className="mt-3 pl-3 border-l-2 border-blue-400">
-            <span className="text-neutral-700 italic">{partial.text}</span>
-            <span className="ml-2 inline-block h-4 w-0.5 bg-blue-400 align-middle animate-pulse" />
+          <div className="flex gap-4 py-4">
+            <div className="w-8 shrink-0" />
+            <div className="w-px shrink-0 self-stretch">
+              <div className="h-full w-px bg-ember/60" />
+            </div>
+            <p className="flex-1 text-bone/80 italic">
+              {partial.text}
+              <span className="ml-0.5 inline-block w-[2px] h-[1.1em] -mb-[0.15em] bg-ember animate-cursor-blink align-middle" />
+            </p>
+            <span className="instrument shrink-0">…</span>
           </div>
         )}
-      </div>
+        <div ref={bottomRef} />
+      </section>
+
+      {/* ── Post-session link ── */}
+      {meetingId && !running && finals.length > 0 && (
+        <div className="mt-8 pt-6 border-t border-rule">
+          <Link
+            to={`/meetings/${meetingId}`}
+            className="inline-flex items-center gap-2 text-sm text-jade hover:text-bone transition"
+          >
+            Review & edit saved meeting →
+          </Link>
+        </div>
+      )}
     </div>
   );
+}
+
+function EmptyState({ running }: { running: boolean }) {
+  return (
+    <div className="py-16 text-center">
+      <p className="font-display italic text-lg text-ash">
+        {running ? "Listening…" : "Nothing recorded yet."}
+      </p>
+      <p className="instrument mt-2 text-ash/70">
+        {running
+          ? "speak — partial transcript appears here"
+          : "set a title and press start"}
+      </p>
+    </div>
+  );
+}
+
+function formatElapsed(total: number): string {
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }

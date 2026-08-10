@@ -1,6 +1,15 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
+
+// Fonts — bundled via fontsource so no external requests.
+import "@fontsource/fraunces/400.css";
+import "@fontsource/fraunces/500.css";
+import "@fontsource/fraunces/400-italic.css"; // italic accents in display copy
+import "@fontsource/inter/latin.css";
+import "@fontsource/noto-sans-sc/chinese-simplified.css"; // CJK parity with Inter
+import "@fontsource-variable/jetbrains-mono/wght.css";
+
 import App from "./App";
 import MeetingList from "./pages/MeetingList";
 import LiveSession from "./pages/LiveSession";
