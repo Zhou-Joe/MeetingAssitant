@@ -354,6 +354,9 @@ class FunasrCpuClient:
 
     # Run VAD after this much new audio arrives.
     _VAD_CHECK_SEC = 2.0
+    # If the only segment is this long, emit it even before a second segment
+    # appears (otherwise long monologues never show until Stop).
+    _FORCE_FLUSH_SEC = 5.0
 
     def __init__(self) -> None:
         AutoModel = _load_funasr_automodel()
@@ -412,13 +415,21 @@ class FunasrCpuClient:
         if not vad_segments:
             return
 
-        # Transcribe all segments except the last (the last is still open/growing).
-        # Keep track of where we've already transcribed to avoid re-processing.
-        closed = vad_segments[:-1] if len(vad_segments) > 1 else []
-        last_end_ms = vad_segments[-1][1] if vad_segments else 0
+        # Decide which segments to emit:
+        #   - All segments except the last are "closed" (silence detected after).
+        #   - The last segment is still growing — UNLESS it's already long
+        #     enough that forcing a flush is better than waiting indefinitely.
+        #     Without this, a long monologue (no pause) never shows until Stop.
+        to_emit: list[tuple[int, int]] = []
+        if len(vad_segments) > 1:
+            to_emit = vad_segments[:-1]
+        last = vad_segments[-1]
+        last_dur_sec = (last[1] - last[0]) / 1000.0
+        if last_dur_sec >= self._FORCE_FLUSH_SEC:
+            to_emit.append(last)
 
-        for start_ms, end_ms in closed:
-            # Skip if we've already emitted this segment.
+        for start_ms, end_ms in to_emit:
+            # Skip if we've already emitted this exact segment boundary.
             if end_ms <= session.last_emitted_ms:
                 continue
             seg = self._slice(samples, start_ms, end_ms)
@@ -436,8 +447,9 @@ class FunasrCpuClient:
                 input=samples,
                 cache={},
                 batch_size=1,
-                threshold=0.7,
-                max_end_silence_time=400,
+                threshold=0.85,          # higher = stricter speech detection
+                max_end_silence_time=600,  # ms of silence to close a segment
+                speech_to_sil_time=200,    # min speech before a close counts
             )
             return res[0].get("value", []) if res else []
 

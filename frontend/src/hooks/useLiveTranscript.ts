@@ -85,6 +85,16 @@ export function useLiveTranscript(title: string) {
             },
           ]);
           break;
+        case "translation":
+          // A delayed translation for an already-shown utterance.
+          setFinals((prev) =>
+            prev.map((u) =>
+              u.utterance_id === msg.utterance_id
+                ? { ...u, translation: msg.translation }
+                : u
+            )
+          );
+          break;
         case "error":
           setError(msg.message);
           setStatus("error");

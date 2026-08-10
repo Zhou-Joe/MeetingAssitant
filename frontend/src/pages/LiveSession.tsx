@@ -15,11 +15,12 @@ import TranscriptEntry from "../components/TranscriptEntry";
 export default function LiveSession() {
   const [title, setTitle] = useState("");
   const [elapsed, setElapsed] = useState(0); // seconds
+  const [audioSource, setAudioSource] = useState<"mic" | "display">("mic");
 
   const { finals, partial, meetingId, status, error, connect, disconnect, sendAudio } =
     useLiveTranscript(title || "Untitled session");
 
-  const { start: startMic, stop: stopMic, status: micStatus, error: micError } =
+  const { start: startCapture, stop: stopCapture, status: micStatus, error: micError, level, source: activeSource } =
     useAudioCapture(sendAudio);
 
   const running = status === "live" || status === "connecting";
@@ -37,10 +38,10 @@ export default function LiveSession() {
   const begin = () => {
     connect();
     // give the socket a beat to open before audio starts flowing
-    setTimeout(() => void startMic(), 300);
+    setTimeout(() => void startCapture(audioSource), 300);
   };
   const end = () => {
-    stopMic();
+    stopCapture();
     disconnect();
   };
 
@@ -55,16 +56,50 @@ export default function LiveSession() {
       {/* ── Header: title input (pre-roll) or session summary (live) ── */}
       <header className="mb-6">
         {!running ? (
-          <label className="block">
-            <span className="instrument block mb-2">Session title</span>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. 季度回顾 · Quarterly review"
-              className="w-full bg-transparent border-b border-rule focus:border-ember py-2 font-display text-2xl placeholder:text-ash/50 focus:outline-none transition-colors"
-            />
-          </label>
+          <>
+            <label className="block">
+              <span className="instrument block mb-2">Session title</span>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. 季度回顾 · Quarterly review"
+                className="w-full bg-transparent border-b border-rule focus:border-ember py-2 font-display text-2xl placeholder:text-ash/50 focus:outline-none transition-colors"
+              />
+            </label>
+
+            {/* Audio source toggle */}
+            <div className="mt-4">
+              <span className="instrument block mb-2">Audio source</span>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setAudioSource("mic")}
+                  className={`rounded-md px-3 py-1.5 text-sm transition ${
+                    audioSource === "mic"
+                      ? "bg-ember text-ink font-medium"
+                      : "border border-rule bg-carbon text-ash hover:text-bone"
+                  }`}
+                >
+                  🎙 Microphone
+                </button>
+                <button
+                  onClick={() => setAudioSource("display")}
+                  className={`rounded-md px-3 py-1.5 text-sm transition ${
+                    audioSource === "display"
+                      ? "bg-ember text-ink font-medium"
+                      : "border border-rule bg-carbon text-ash hover:text-bone"
+                  }`}
+                >
+                  🖥 Tab / system audio
+                </button>
+              </div>
+              {audioSource === "display" && (
+                <p className="instrument mt-2 text-ash/70">
+                  pick the tab playing your video · check "share tab audio" when prompted
+                </p>
+              )}
+            </div>
+          </>
         ) : (
           <div>
             <h1 className="font-display text-2xl tracking-tightish">
@@ -98,16 +133,38 @@ export default function LiveSession() {
             {formatElapsed(elapsed)}
           </span>
 
-          {/* Mic state */}
+          {/* Mic state + input level meter */}
           <span className="instrument text-ash/70 hidden sm:inline">
             {micStatus === "active"
-              ? "mic on"
+              ? activeSource === "display"
+                ? "tab audio on"
+                : "mic on"
               : micStatus === "denied"
-                ? "mic denied"
+                ? "permission denied"
                 : micStatus === "requesting"
-                  ? "requesting mic…"
+                  ? "requesting…"
                   : ""}
           </span>
+          {/* Level meter — shows if the mic is actually receiving audio */}
+          {running && micStatus === "active" && (
+            <div className="flex items-center gap-1.5">
+              <div className="flex items-end gap-px h-3">
+                {[0.15, 0.3, 0.45, 0.6, 0.75].map((thresh) => (
+                  <span
+                    key={thresh}
+                    className={`w-1 rounded-sm transition-colors ${
+                      level >= thresh
+                        ? thresh > 0.6
+                          ? "bg-ember"
+                          : "bg-jade"
+                        : "bg-soot"
+                    }`}
+                    style={{ height: `${(thresh + 0.25) * 100}%` }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="flex-1" />
 

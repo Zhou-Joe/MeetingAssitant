@@ -40,6 +40,52 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+async def _translate_and_send(
+    meeting_id: int,
+    utterance_id: int,
+    text: str,
+    lang: str,
+    ws: WebSocket,
+) -> None:
+    """Translate an already-persisted utterance, update its row, notify the client.
+
+    Runs as a background task so the transcript text reaches the user first;
+    the translation arrives a moment later as a separate message. Failures
+    (endpoint down, model error) are logged but never break the live session.
+    """
+    translation = None
+    try:
+        translator = get_translator()
+        translation = await translator.translate(text, lang)
+    except Exception as e:
+        logger.warning("translation failed (utt %d): %s", utterance_id, e)
+
+    if translation is None:
+        return
+
+    # Persist the translation.
+    db = SessionLocal()
+    try:
+        utt = db.get(Utterance, utterance_id)
+        if utt is not None:
+            utt.translation = translation
+            db.commit()
+    finally:
+        db.close()
+
+    # Tell the client the translation is ready.
+    try:
+        await ws.send_json(
+            {
+                "type": "translation",
+                "utterance_id": utterance_id,
+                "translation": translation,
+            }
+        )
+    except Exception:
+        pass  # client may have disconnected; row is still updated
+
+
 def _audio_path_for(meeting_id: int) -> Path:
     """Where to save the meeting's mixed-down audio for post-processing."""
     settings.audio_storage_path.mkdir(parents=True, exist_ok=True)
@@ -162,13 +208,46 @@ async def stream(
             if not result.text:
                 return  # skip empty finals (e.g. VAD boundary with no speech)
             seq += 1
-            payload = await _persist_and_translate(meeting_id, result, seq)
+            # Persist the utterance first (fast, no LLM), then send the text
+            # to the client immediately so it shows up without waiting for the
+            # translation. Translation runs after and updates the row + client.
+            db = SessionLocal()
             try:
-                await ws.send_json(payload)
+                utt = Utterance(
+                    meeting_id=meeting_id,
+                    seq=seq,
+                    start_ts=result.start_ts,
+                    end_ts=result.end_ts,
+                    text=result.text,
+                    lang=result.lang,
+                    translation=None,
+                    speaker_label=None,
+                    is_final=True,
+                )
+                db.add(utt)
+                db.commit()
+                db.refresh(utt)
+            finally:
+                db.close()
+
+            # Send transcript text immediately (no translation yet).
+            try:
+                await ws.send_json(
+                    {
+                        "type": "final",
+                        "utterance_id": utt.id,
+                        "text": result.text,
+                        "lang": result.lang,
+                        "translation": None,  # arrives in a follow-up message
+                        "start_ts": result.start_ts,
+                        "end_ts": result.end_ts,
+                    }
+                )
             except Exception:
-                # Client may have disconnected during the post-session flush.
-                # Persist still happened; don't let this abort remaining flushes.
                 logger.info("ws send failed (client gone?) — utterance still persisted")
+
+            # Now translate in the background and send the translation when done.
+            asyncio.create_task(_translate_and_send(meeting_id, utt.id, result.text, result.lang, ws))
         else:
             try:
                 await ws.send_json(
