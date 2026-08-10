@@ -1,94 +1,102 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type AudioSource = "mic" | "display";
-
 /**
  * useAudioCapture — captures audio and emits 16kHz mono PCM frames.
  *
- * Two sources:
- *   "mic"     — getUserMedia (microphone). Good for in-person meetings.
- *   "display" — getDisplayMedia with audio. Captures a browser TAB's audio
- *               output (or the whole screen's). This is how you transcribe
- *               a video call / YouTube video / any tab playing audio, without
- *   FunASR expects 16kHz mono 16-bit PCM. The browser usually gives 44.1/48kHz
- *   stereo float; we resample.
+ * Can capture mic and/or system (tab) audio simultaneously. When both are
+ * active, their streams are mixed at the MediaStream level (via a
+ * MediaStreamAudioDestinationNode) before processing — so the backend
+ * receives a single interleaved stream covering all sources.
  *
  * Returns:
- *   start(source) — request permission and begin streaming
- *   stop()        — stop and release
- *   status        — "idle" | "requesting" | "active" | "denied" | "error"
- *   error         — last error message, if any
- *   level         — input level 0–1 for the meter
- *   source        — current active source (or null)
+ *   start(sources)  — request permission and begin streaming
+ *   stop()          — stop and release
+ *   status          — "idle" | "requesting" | "active" | "denied" | "error"
+ *   error           — last error message, if any
+ *   level           — input level 0–1 for the meter
+ *   sources         — which sources are currently active
  */
+
+export type AudioSource = "mic" | "display";
+
 export function useAudioCapture(onFrame: (pcm: ArrayBuffer) => void) {
   const [status, setStatus] = useState<
     "idle" | "requesting" | "active" | "denied" | "error"
   >("idle");
   const [error, setError] = useState<string | null>(null);
   const [level, setLevel] = useState(0);
-  const [source, setSource] = useState<AudioSource | null>(null);
+  const [sources, setSources] = useState<AudioSource[]>([]);
 
   const ctxRef = useRef<AudioContext | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const nodeRef = useRef<ScriptProcessorNode | null>(null);
+  const streamsRef = useRef<MediaStream[]>([]);
+  const nodesRef = useRef<MediaStreamAudioSourceNode[]>([]);
+  const procRef = useRef<ScriptProcessorNode | null>(null);
   const onFrameRef = useRef(onFrame);
   useEffect(() => {
     onFrameRef.current = onFrame;
   }, [onFrame]);
 
-  const start = useCallback(async (src: AudioSource = "mic") => {
+  const start = useCallback(async (requested: AudioSource[] = ["mic"]) => {
     if (ctxRef.current) return; // already running
     setStatus("requesting");
     setError(null);
+
+    const acquired: MediaStream[] = [];
     try {
-      let stream: MediaStream;
-      if (src === "display") {
-        // getDisplayMedia: user picks a tab/window/screen to share.
-        // { audio: true } asks for the tab's audio. Works in Chrome/Edge.
-        // Firefox only captures audio for "whole screen"; Safari support varies.
-        stream = await navigator.mediaDevices.getDisplayMedia({
-          audio: {
-            // suppress noise config can strip tab audio on some browsers — keep minimal
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-          },
-          video: true, // required — browsers won't share audio without video
-        });
-        // Check we actually got audio tracks; user may have unchecked "share audio".
-        if (stream.getAudioTracks().length === 0) {
-          stream.getTracks().forEach((t) => t.stop());
-          throw new Error(
-            "No tab audio — when sharing, check 'Share tab audio' (Chrome) or 'Share system audio'."
-          );
-        }
-        // Discard video tracks — we only want audio.
-        stream.getVideoTracks().forEach((t) => {
-          t.stop();
-          stream.removeTrack(t);
-        });
-      } else {
-        stream = await navigator.mediaDevices.getUserMedia({
+      if (requested.includes("mic")) {
+        const micStream = await navigator.mediaDevices.getUserMedia({
           audio: {
             channelCount: 1,
             echoCancellation: true,
             noiseSuppression: true,
           },
         });
+        acquired.push(micStream);
       }
-      streamRef.current = stream;
-      setSource(src);
+      if (requested.includes("display")) {
+        const displayStream = await navigator.mediaDevices.getDisplayMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          },
+          video: true,
+        });
+        if (displayStream.getAudioTracks().length === 0) {
+          displayStream.getTracks().forEach((t) => t.stop());
+          throw new Error(
+            "No tab audio — check 'Share tab audio' when prompted."
+          );
+        }
+        displayStream.getVideoTracks().forEach((t) => {
+          t.stop();
+          displayStream.removeTrack(t);
+        });
+        acquired.push(displayStream);
+      }
+
+      streamsRef.current = acquired;
+      const activeSources: AudioSource[] = [];
+      if (requested.includes("mic") && acquired.length > 0) activeSources.push("mic");
+      // display stream is the last acquired if both
+      if (requested.includes("display")) activeSources.push("display");
+      setSources(activeSources.filter((_, i) => acquired[i] || acquired[i - 1]));
 
       const ctx = new AudioContext();
       ctxRef.current = ctx;
-      const node = ctx.createMediaStreamSource(stream);
-      sourceRef.current = node;
 
+      // Mix all source streams into one destination, then capture from there.
+      const dest = ctx.createMediaStreamDestination();
+      for (const stream of acquired) {
+        const node = ctx.createMediaStreamSource(stream);
+        node.connect(dest);
+        nodesRef.current.push(node);
+      }
+
+      // Process from the mixed stream.
+      const mixedSource = ctx.createMediaStreamSource(dest.stream);
       const proc = ctx.createScriptProcessor(4096, 1, 1);
-      nodeRef.current = proc;
-
+      procRef.current = proc;
       proc.onaudioprocess = (e) => {
         const input = e.inputBuffer.getChannelData(0);
         let sum = 0;
@@ -98,19 +106,17 @@ export function useAudioCapture(onFrame: (pcm: ArrayBuffer) => void) {
         const frame = resampleTo16kPcm(input, ctx.sampleRate);
         onFrameRef.current(frame);
       };
-
-      node.connect(proc);
+      mixedSource.connect(proc);
       proc.connect(ctx.destination);
+
       setStatus("active");
     } catch (e) {
       const err = e as DOMException;
+      // Clean up any partially acquired streams.
+      acquired.forEach((s) => s.getTracks().forEach((t) => t.stop()));
       if (err.name === "NotAllowedError" || err.name === "SecurityError") {
         setStatus("denied");
-        setError(
-          src === "display"
-            ? "Screen/tab share was cancelled or denied."
-            : "Microphone permission denied."
-        );
+        setError(err.message || "Permission denied.");
       } else {
         setStatus("error");
         setError(err.message || String(e));
@@ -119,32 +125,29 @@ export function useAudioCapture(onFrame: (pcm: ArrayBuffer) => void) {
   }, []);
 
   const stop = useCallback(() => {
-    nodeRef.current?.disconnect();
-    sourceRef.current?.disconnect();
-    streamRef.current?.getTracks().forEach((t) => t.stop());
+    procRef.current?.disconnect();
+    nodesRef.current.forEach((n) => n.disconnect());
+    nodesRef.current = [];
+    streamsRef.current.forEach((s) => s.getTracks().forEach((t) => t.stop()));
+    streamsRef.current = [];
     ctxRef.current?.close();
-    nodeRef.current = null;
-    sourceRef.current = null;
-    streamRef.current = null;
     ctxRef.current = null;
+    procRef.current = null;
     setStatus("idle");
     setLevel(0);
-    setSource(null);
+    setSources([]);
   }, []);
 
   useEffect(() => {
     return () => {
-      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamsRef.current.forEach((s) => s.getTracks().forEach((t) => t.stop()));
       ctxRef.current?.close();
     };
   }, []);
 
-  return { start, stop, status, error, level, source };
+  return { start, stop, status, error, level, sources };
 }
 
-/**
- * Resample Float32 PCM at `srcRate` to 16kHz mono Int16 PCM.
- */
 function resampleTo16kPcm(input: Float32Array, srcRate: number): ArrayBuffer {
   const targetRate = 16000;
   let samples: Float32Array;

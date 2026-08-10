@@ -16,7 +16,8 @@ import TranscriptEntry from "../components/TranscriptEntry";
 export default function LiveSession() {
   const [title, setTitle] = useState("");
   const [elapsed, setElapsed] = useState(0); // seconds
-  const [audioSource, setAudioSource] = useState<"mic" | "display">("mic");
+  const [enableMic, setEnableMic] = useState(true);
+  const [enableDisplay, setEnableDisplay] = useState(false);
   const [showTranslation, setShowTranslation] = useState(true);
   // Post-session: title editing + summary
   // Post-session: title editing + summary
@@ -29,7 +30,7 @@ export default function LiveSession() {
   const { finals, partial, meetingId, status, error, connect, disconnect, sendAudio, setTranslationEnabled } =
     useLiveTranscript(title || "Untitled session");
 
-  const { start: startCapture, stop: stopCapture, status: micStatus, error: micError, level, source: activeSource } =
+  const { start: startCapture, stop: stopCapture, status: micStatus, error: micError, level, sources: activeSources } =
     useAudioCapture(sendAudio);
 
   const running = status === "live" || status === "connecting";
@@ -46,8 +47,12 @@ export default function LiveSession() {
 
   const begin = (resumeMeetingId?: number) => {
     connect(resumeMeetingId);
-    // give the socket a beat to open before audio starts flowing
-    setTimeout(() => void startCapture(audioSource), 300);
+    // Build the list of sources to capture based on checkboxes.
+    const srcs: ("mic" | "display")[] = [];
+    if (enableMic) srcs.push("mic");
+    if (enableDisplay) srcs.push("display");
+    if (srcs.length === 0) srcs.push("mic"); // fallback
+    setTimeout(() => void startCapture(srcs), 300);
   };
   const end = () => {
     stopCapture();
@@ -130,34 +135,39 @@ export default function LiveSession() {
               />
             </label>
 
-            {/* Audio source toggle */}
+            {/* Audio source — can enable both at once */}
             <div className="mt-4">
               <span className="instrument block mb-2">Audio source</span>
-              <div className="flex gap-2">
+              <div className="flex gap-2 flex-wrap">
                 <button
-                  onClick={() => setAudioSource("mic")}
+                  onClick={() => setEnableMic((v) => !v)}
                   className={`rounded-md px-3 py-1.5 text-sm transition ${
-                    audioSource === "mic"
+                    enableMic
                       ? "bg-ember text-ink font-medium"
                       : "border border-rule bg-carbon text-ash hover:text-bone"
                   }`}
                 >
-                  🎙 Microphone
+                  🎙 Microphone {enableMic ? "✓" : ""}
                 </button>
                 <button
-                  onClick={() => setAudioSource("display")}
+                  onClick={() => setEnableDisplay((v) => !v)}
                   className={`rounded-md px-3 py-1.5 text-sm transition ${
-                    audioSource === "display"
+                    enableDisplay
                       ? "bg-ember text-ink font-medium"
                       : "border border-rule bg-carbon text-ash hover:text-bone"
                   }`}
                 >
-                  🖥 Tab / system audio
+                  🖥 Tab / system {enableDisplay ? "✓" : ""}
                 </button>
               </div>
-              {audioSource === "display" && (
+              {enableDisplay && (
                 <p className="instrument mt-2 text-ash/70">
-                  pick the tab playing your video · check "share tab audio" when prompted
+                  pick the tab playing audio · check "share tab audio" when prompted
+                </p>
+              )}
+              {enableMic && enableDisplay && (
+                <p className="instrument mt-1 text-jade/70">
+                  both sources active — your voice + meeting audio will be mixed
                 </p>
               )}
             </div>
@@ -198,9 +208,11 @@ export default function LiveSession() {
           {/* Mic state + input level meter */}
           <span className="instrument text-ash/70 hidden sm:inline">
             {micStatus === "active"
-              ? activeSource === "display"
-                ? "tab audio on"
-                : "mic on"
+              ? activeSources.includes("mic") && activeSources.includes("display")
+                ? "mic + tab"
+                : activeSources.includes("display")
+                  ? "tab audio"
+                  : "mic on"
               : micStatus === "denied"
                 ? "permission denied"
                 : micStatus === "requesting"
