@@ -293,7 +293,10 @@ export default function MeetingDetail() {
       {/* ── Summary (if generated) ── */}
       {meeting.summary && (
         <section className="mt-4 mb-2 rounded-md border border-rule bg-carbon/50 p-4">
-          <h2 className="instrument text-ash mb-2">Summary</h2>
+          <div className="flex items-center gap-2 mb-2">
+            <h2 className="instrument text-ash">Summary</h2>
+            <span className="instrument text-jade/70">📝 this meeting</span>
+          </div>
           <div className="text-sm text-bone whitespace-pre-wrap leading-relaxed">
             {meeting.summary}
           </div>

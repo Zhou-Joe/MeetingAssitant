@@ -186,7 +186,10 @@ function SeriesDetail({ seriesId }: { seriesId: number }) {
       {/* Series-level AI overview */}
       {detail.summary && (
         <section className="mb-6 rounded-md border border-jade/30 bg-carbon/50 p-4">
-          <h2 className="instrument text-jade mb-2">📊 Progress Overview</h2>
+          <div className="flex items-center gap-2 mb-2">
+            <h2 className="instrument text-jade">📊 Progress Overview</h2>
+            <span className="instrument text-ash/60">series-level · {detail.meetings.length} meetings</span>
+          </div>
           <div className="text-sm text-bone whitespace-pre-wrap leading-relaxed">
             {detail.summary}
           </div>

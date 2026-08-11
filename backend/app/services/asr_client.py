@@ -461,7 +461,7 @@ class FunasrCpuClient:
                 cache={},
                 batch_size=1,
                 threshold=0.85,          # higher = stricter speech detection
-                max_end_silence_time=1400,  # ms of silence to close a segment
+                max_end_silence_time=1000,  # ms of silence to close a segment
                 speech_to_sil_time=200,    # min speech before a close counts
             )
             return res[0].get("value", []) if res else []
