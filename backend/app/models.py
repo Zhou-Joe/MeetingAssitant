@@ -24,10 +24,28 @@ class Meeting(Base):
     status: Mapped[str] = mapped_column(String(20), default="live")
     audio_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    series_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("meeting_series.id"), nullable=True
+    )
 
     utterances: Mapped[list["Utterance"]] = relationship(
         back_populates="meeting", cascade="all, delete-orphan"
     )
+    series: Mapped[Optional["MeetingSeries"]] = relationship(back_populates="meetings")
+
+
+class MeetingSeries(Base):
+    """A grouping for recurring meetings (e.g. 'Weekly Standup')."""
+
+    __tablename__ = "meeting_series"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    meetings: Mapped[list["Meeting"]] = relationship(back_populates="series")
 
 
 class Utterance(Base):

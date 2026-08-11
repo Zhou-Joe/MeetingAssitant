@@ -17,6 +17,7 @@ import MeetingDetail from "./pages/MeetingDetail";
 import Settings from "./pages/Settings";
 import Speakers from "./pages/Speakers";
 import Search from "./pages/Search";
+import Series from "./pages/Series";
 import "./styles/index.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
@@ -27,6 +28,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           <Route index element={<MeetingList />} />
           <Route path="live" element={<LiveSession />} />
           <Route path="meetings/:id" element={<MeetingDetail />} />
+          <Route path="series" element={<Series />} />
+          <Route path="series/:id" element={<Series />} />
           <Route path="speakers" element={<Speakers />} />
           <Route path="search" element={<Search />} />
           <Route path="settings" element={<Settings />} />

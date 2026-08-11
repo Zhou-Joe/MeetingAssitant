@@ -1,0 +1,243 @@
+import { useEffect, useState } from "react";
+import { Link, useParams, useNavigate } from "react-router-dom";
+import { api, type MeetingSeries, type SeriesDetail } from "../lib/api";
+
+/**
+ * Series — manage recurring meeting groups and view cross-meeting overviews.
+ *
+ * Two modes in one page:
+ *   /series       → list all series cards
+ *   /series/:id   → detail: meetings in the series + series-level AI overview
+ */
+export default function Series() {
+  const { id } = useParams();
+  if (id) return <SeriesDetail seriesId={Number(id)} />;
+  return <SeriesList />;
+}
+
+function SeriesList() {
+  const [series, setSeries] = useState<MeetingSeries[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showCreate, setShowCreate] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newDesc, setNewDesc] = useState("");
+
+  const load = () =>
+    api.listSeries().then(setSeries).finally(() => setLoading(false));
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const create = async () => {
+    if (!newTitle.trim()) return;
+    await api.createSeries(newTitle.trim(), newDesc.trim() || undefined);
+    setNewTitle("");
+    setNewDesc("");
+    setShowCreate(false);
+    load();
+  };
+
+  return (
+    <div className="mx-auto max-w-transcript w-full px-6 py-8">
+      <header className="flex items-end justify-between mb-6 gap-4">
+        <div>
+          <h1 className="font-display text-3xl tracking-tightish">Series</h1>
+          <p className="instrument mt-1 text-ash">
+            group recurring meetings · track progress across sessions
+          </p>
+        </div>
+        <button
+          onClick={() => setShowCreate(true)}
+          className="inline-flex shrink-0 items-center gap-2 rounded-md bg-ember px-4 py-2 text-sm font-medium text-ink hover:brightness-110 transition"
+        >
+          + New series
+        </button>
+      </header>
+
+      {showCreate && (
+        <div className="mb-6 rounded-md border border-rule bg-carbon/50 p-4">
+          <input
+            autoFocus
+            value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && create()}
+            placeholder="Series title (e.g. Weekly Standup)"
+            className="w-full bg-carbon border border-rule focus:border-ember rounded px-3 py-2 text-sm text-bone placeholder:text-ash/50 focus:outline-none mb-2"
+          />
+          <input
+            value={newDesc}
+            onChange={(e) => setNewDesc(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && create()}
+            placeholder="Description (optional)"
+            className="w-full bg-carbon border border-rule focus:border-ember rounded px-3 py-2 text-sm text-bone placeholder:text-ash/50 focus:outline-none mb-3"
+          />
+          <div className="flex gap-2">
+            <button onClick={create} className="rounded bg-ember px-3 py-1.5 text-sm font-medium text-ink hover:brightness-110">
+              Create
+            </button>
+            <button onClick={() => setShowCreate(false)} className="rounded border border-rule px-3 py-1.5 text-sm text-ash hover:text-bone">
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {loading && <p className="text-ash">Loading…</p>}
+
+      {!loading && series.length === 0 && (
+        <div className="py-16 text-center border border-dashed border-rule rounded-md">
+          <p className="font-display italic text-lg text-ash">No series yet.</p>
+          <p className="instrument mt-2 text-ash/70">
+            create a series, then assign meetings to it
+          </p>
+        </div>
+      )}
+
+      <div className="space-y-3">
+        {series.map((s) => (
+          <Link
+            key={s.id}
+            to={`/series/${s.id}`}
+            className="block rounded-md border border-rule bg-carbon/40 p-4 hover:bg-carbon/70 transition group"
+          >
+            <div className="flex items-baseline justify-between">
+              <span className="font-display text-lg text-bone group-hover:text-ember transition-colors">
+                {s.title}
+              </span>
+              <span className="instrument text-ash">
+                {s.meeting_count ?? 0} meeting{(s.meeting_count ?? 0) === 1 ? "" : "s"}
+              </span>
+            </div>
+            {s.description && (
+              <p className="text-sm text-ash mt-1">{s.description}</p>
+            )}
+            {s.summary && (
+              <p className="text-sm text-ash/60 mt-2 line-clamp-2">
+                {s.summary.replace(/[*#\n]/g, " ").trim().slice(0, 120)}
+                {s.summary.length > 120 ? "…" : ""}
+              </p>
+            )}
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SeriesDetail({ seriesId }: { seriesId: number }) {
+  const navigate = useNavigate();
+  const [detail, setDetail] = useState<SeriesDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [summarizing, setSummarizing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .getSeries(seriesId)
+      .then(setDetail)
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, [seriesId]);
+
+  const runOverview = async () => {
+    setSummarizing(true);
+    try {
+      const res = await api.summarizeSeries(seriesId);
+      setDetail((d) => (d ? { ...d, summary: res.summary } : d));
+    } catch (e: any) {
+      setError(e.message || "Overview failed");
+    } finally {
+      setSummarizing(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!confirm("Delete this series? Meetings will be kept but ungrouped.")) return;
+    await api.deleteSeries(seriesId);
+    navigate("/series");
+  };
+
+  if (loading) return <div className="mx-auto max-w-transcript w-full px-6 py-8"><p className="text-ash">Loading…</p></div>;
+  if (error || !detail)
+    return (
+      <div className="mx-auto max-w-transcript w-full px-6 py-8">
+        <Link to="/series" className="instrument text-ash hover:text-bone">← all series</Link>
+        <p className="mt-4 text-ember">{error || "Not found"}</p>
+      </div>
+    );
+
+  return (
+    <div className="mx-auto max-w-transcript w-full px-6 py-8">
+      <Link to="/series" className="instrument text-ash hover:text-bone transition">
+        ← all series
+      </Link>
+
+      <header className="mt-4 mb-6">
+        <h1 className="font-display text-3xl tracking-tightish">{detail.title}</h1>
+        {detail.description && (
+          <p className="text-ash mt-1">{detail.description}</p>
+        )}
+        <p className="instrument mt-2 text-ash">
+          {detail.meetings.length} meeting{detail.meetings.length === 1 ? "" : "s"}
+        </p>
+      </header>
+
+      {/* Series-level AI overview */}
+      {detail.summary && (
+        <section className="mb-6 rounded-md border border-jade/30 bg-carbon/50 p-4">
+          <h2 className="instrument text-jade mb-2">📊 Progress Overview</h2>
+          <div className="text-sm text-bone whitespace-pre-wrap leading-relaxed">
+            {detail.summary}
+          </div>
+        </section>
+      )}
+
+      <div className="flex gap-2 mb-6">
+        <button
+          onClick={runOverview}
+          disabled={summarizing || detail.meetings.length === 0}
+          className="rounded bg-ember px-4 py-2 text-sm font-medium text-ink hover:brightness-110 disabled:opacity-50 transition"
+        >
+          {summarizing ? "Analyzing…" : detail.summary ? "Regenerate overview" : "📊 Generate overview"}
+        </button>
+        <button
+          onClick={remove}
+          className="rounded border border-rule bg-carbon px-3 py-2 text-sm text-ash hover:text-ember transition"
+        >
+          Delete series
+        </button>
+      </div>
+
+      {/* Meetings in this series */}
+      <h2 className="instrument text-ash mb-3">Meetings</h2>
+      <ul className="divide-y divide-rule border-t border-b border-rule">
+        {detail.meetings.map((m) => (
+          <li key={m.id}>
+            <Link
+              to={`/meetings/${m.id}`}
+              className="group flex items-baseline gap-4 py-4 hover:bg-carbon/40 -mx-2 px-2 rounded-sm transition"
+            >
+              <span className="font-mono text-2xs text-ash tabular-nums w-12 shrink-0">
+                #{String(m.id).padStart(3, "0")}
+              </span>
+              <span className="flex-1 min-w-0">
+                <span className="block text-bone group-hover:text-ember transition truncate">
+                  {m.title}
+                </span>
+                <span className="block instrument mt-0.5 text-ash">
+                  {m.started_at ? new Date(m.started_at).toLocaleDateString() : "—"}
+                </span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {detail.meetings.length === 0 && (
+        <p className="py-8 text-center text-ash">
+          No meetings assigned to this series yet.
+        </p>
+      )}
+    </div>
+  );
+}

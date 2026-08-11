@@ -11,14 +11,17 @@ import { api, type Meeting } from "../lib/api";
  */
 export default function MeetingList() {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
+  const [allSeries, setAllSeries] = useState<{id: number; title: string}[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
   useEffect(() => {
-    api
-      .listMeetings()
-      .then(setMeetings)
+    Promise.all([api.listMeetings(), api.listSeries()])
+      .then(([ms, srs]) => {
+        setMeetings(ms);
+        setAllSeries(srs.map((s) => ({ id: s.id, title: s.title })));
+      })
       .catch(setError)
       .finally(() => setLoading(false));
   }, []);
@@ -94,6 +97,15 @@ export default function MeetingList() {
                       dateStyle: "medium",
                       timeStyle: "short",
                     })}
+                    {m.series_id && (
+                      <Link
+                        to={`/series/${m.series_id}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="ml-2 text-jade/70 hover:text-jade transition"
+                      >
+                        ▸ {allSeries.find((s) => s.id === m.series_id)?.title ?? "series"}
+                      </Link>
+                    )}
                   </span>
                   {m.summary && (
                     <span className="block mt-1 text-sm text-ash/60 truncate">

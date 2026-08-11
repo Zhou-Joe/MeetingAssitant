@@ -9,7 +9,7 @@ from pathlib import Path
 
 from app.config import settings
 from app.db import Base, engine
-from app.routers import meetings, settings_router, speakers, stream
+from app.routers import meetings, series, settings_router, speakers, stream
 
 
 @asynccontextmanager
@@ -43,6 +43,7 @@ app.include_router(meetings.router)
 app.include_router(stream.router)
 app.include_router(settings_router.router)
 app.include_router(speakers.router)
+app.include_router(series.router)
 
 
 @app.get("/api/health")

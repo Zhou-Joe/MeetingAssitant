@@ -28,6 +28,7 @@ class MeetingOut(BaseModel):
     ended_at: Optional[datetime]
     status: str
     summary: Optional[str] = None
+    series_id: Optional[int] = None
 
     model_config = {"from_attributes": True}
 
@@ -122,7 +123,7 @@ def update_meeting(
     meeting = db.get(Meeting, meeting_id)
     if meeting is None:
         raise HTTPException(404, "Meeting not found")
-    for key in ("title", "ended_at", "status", "summary"):
+    for key in ("title", "ended_at", "status", "summary", "series_id"):
         if key in payload:
             setattr(meeting, key, payload[key])
     db.commit()

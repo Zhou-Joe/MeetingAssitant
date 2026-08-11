@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
-import { api, type Meeting, type Utterance, type DiarizeResult, type Speaker } from "../lib/api";
+import { api, type Meeting, type Utterance, type DiarizeResult, type Speaker, type MeetingSeries } from "../lib/api";
 import { downloadExport, type ExportFormat } from "../lib/export";
 import EditableEntry from "../components/EditableEntry";
 
@@ -20,6 +20,7 @@ export default function MeetingDetail() {
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const [utterances, setUtterances] = useState<Utterance[]>([]);
   const [speakers, setSpeakers] = useState<Speaker[]>([]);
+  const [allSeries, setAllSeries] = useState<MeetingSeries[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,6 +38,41 @@ export default function MeetingDetail() {
   // Reprocess
   const [reprocessing, setReprocessing] = useState(false);
   const [reprocessMsg, setReprocessMsg] = useState<string | null>(null);
+  // Series assignment
+  const [seriesOpen, setSeriesOpen] = useState(false);
+
+  const assignToSeries = async (seriesId: number | null) => {
+    setSeriesOpen(false);
+    const updated = await api.updateMeeting(meetingId, { series_id: seriesId });
+    setMeeting(updated);
+  };
+
+  const createAndAssignSeries = async () => {
+    const name = prompt("New series name:");
+    if (!name?.trim()) return;
+    const s = await api.createSeries(name.trim());
+    setAllSeries((prev) => [...prev, s]);
+    await assignToSeries(s.id);
+  };
+
+  // Summary mode
+  const [summaryOpen, setSummaryOpen] = useState(false);
+
+  const runSeriesSummary = async () => {
+    setSummaryOpen(false);
+    if (!meeting?.series_id) return;
+    setSummarizing(true);
+    try {
+      const res = await api.summarizeSeries(meeting.series_id);
+      alert(
+        `Series overview generated (${res.meetings_analyzed} meetings analyzed).\nView it on the series page.`
+      );
+    } catch (e: any) {
+      setDiarizeMsg(e.message || "Series overview failed");
+    } finally {
+      setSummarizing(false);
+    }
+  };
 
   // Search within this meeting's transcript
   const [query, setQuery] = useState("");
@@ -51,12 +87,14 @@ export default function MeetingDetail() {
       api.getMeeting(meetingId),
       api.listUtterances(meetingId),
       api.listSpeakers(),
+      api.listSeries(),
     ])
-      .then(([m, us, spks]) => {
+      .then(([m, us, spks, srs]) => {
         setMeeting(m);
         setTitleDraft(m.title);
         setUtterances(us);
         setSpeakers(spks);
+        setAllSeries(srs);
       })
       .catch((e) => setError(e.message || String(e)))
       .finally(() => setLoading(false));
@@ -384,14 +422,85 @@ export default function MeetingDetail() {
           {diarizing ? "Diarizing…" : "Identify speakers"}
         </button>
 
-        <button
-          onClick={runSummarize}
-          disabled={summarizing}
-          className="rounded border border-rule bg-carbon px-3 py-1.5 text-sm text-bone hover:bg-soot disabled:opacity-50 transition"
-          title="Generate an LLM summary of the transcript"
-        >
-          {summarizing ? "Summarizing…" : "Summarize"}
-        </button>
+        {/* Summarize dropdown: this meeting or series overview */}
+        <div className="relative">
+          <button
+            onClick={() => setSummaryOpen((v) => !v)}
+            disabled={summarizing}
+            className="rounded border border-rule bg-carbon px-3 py-1.5 text-sm text-bone hover:bg-soot disabled:opacity-50 transition"
+          >
+            {summarizing ? "Summarizing…" : "Summarize ▾"}
+          </button>
+          {summaryOpen && (
+            <>
+              <div className="fixed inset-0 z-10" onClick={() => setSummaryOpen(false)} />
+              <div className="absolute right-0 mt-1 z-20 w-48 rounded border border-rule bg-carbon shadow-lg overflow-hidden">
+                <button
+                  onClick={() => { setSummaryOpen(false); runSummarize(); }}
+                  className="block w-full text-left px-3 py-2 text-sm text-bone hover:bg-soot transition"
+                >
+                  📝 This meeting
+                </button>
+                <button
+                  onClick={runSeriesSummary}
+                  disabled={!meeting?.series_id}
+                  className="block w-full text-left px-3 py-2 text-sm text-bone hover:bg-soot disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                  📊 Series overview
+                  {!meeting?.series_id && <span className="text-ash text-xs"> (assign series first)</span>}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Assign to series */}
+        <div className="relative">
+          <button
+            onClick={() => setSeriesOpen((v) => !v)}
+            className="rounded border border-rule bg-carbon px-3 py-1.5 text-sm text-bone hover:bg-soot transition"
+          >
+            {meeting?.series_id ? (
+              <Link to={`/series/${meeting.series_id}`} onClick={(e) => e.stopPropagation()}>
+                {allSeries.find((s) => s.id === meeting.series_id)?.title ?? "Series"} ✓
+              </Link>
+            ) : (
+              "Add to series ▾"
+            )}
+          </button>
+          {seriesOpen && (
+            <>
+              <div className="fixed inset-0 z-10" onClick={() => setSeriesOpen(false)} />
+              <div className="absolute right-0 mt-1 z-20 w-52 rounded border border-rule bg-carbon shadow-lg overflow-hidden">
+                {allSeries.map((s) => (
+                  <button
+                    key={s.id}
+                    onClick={() => assignToSeries(s.id)}
+                    className={`block w-full text-left px-3 py-2 text-sm hover:bg-soot transition ${
+                      meeting?.series_id === s.id ? "text-ember" : "text-bone"
+                    }`}
+                  >
+                    {s.title} ({s.meeting_count ?? 0})
+                  </button>
+                ))}
+                <button
+                  onClick={createAndAssignSeries}
+                  className="block w-full text-left px-3 py-2 text-sm text-jade hover:bg-soot transition border-t border-rule"
+                >
+                  + Create new series…
+                </button>
+                {meeting?.series_id && (
+                  <button
+                    onClick={() => assignToSeries(null)}
+                    className="block w-full text-left px-3 py-2 text-sm text-ash hover:bg-soot transition border-t border-rule"
+                  >
+                    Remove from series
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
 
         <button
           onClick={runReprocess}

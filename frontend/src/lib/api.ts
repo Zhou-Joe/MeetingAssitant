@@ -8,6 +8,26 @@ export interface Meeting {
   status: string;
   summary?: string | null;
   audio_path?: string | null;
+  series_id?: number | null;
+}
+
+export interface MeetingSeries {
+  id: number;
+  title: string;
+  description: string | null;
+  summary: string | null;
+  created_at: string;
+  meeting_count?: number;
+}
+
+export interface SeriesDetail extends MeetingSeries {
+  meetings: {
+    id: number;
+    title: string;
+    started_at: string | null;
+    status: string;
+    summary: string | null;
+  }[];
 }
 
 export interface Utterance {
@@ -89,7 +109,7 @@ export const api = {
       body: JSON.stringify({ title }),
     }),
   getMeeting: (id: number) => request<Meeting>(`/api/meetings/${id}`),
-  updateMeeting: (id: number, payload: Partial<Pick<Meeting, "title" | "status" | "summary">>) =>
+  updateMeeting: (id: number, payload: Partial<Pick<Meeting, "title" | "status" | "summary" | "series_id">>) =>
     request<Meeting>(`/api/meetings/${id}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
@@ -158,6 +178,27 @@ export const api = {
       }
     );
   },
+
+  // Meeting Series
+  listSeries: () => request<MeetingSeries[]>("/api/series"),
+  createSeries: (title: string, description?: string) =>
+    request<MeetingSeries>("/api/series", {
+      method: "POST",
+      body: JSON.stringify({ title, description }),
+    }),
+  getSeries: (id: number) => request<SeriesDetail>(`/api/series/${id}`),
+  updateSeries: (id: number, payload: Partial<Pick<MeetingSeries, "title" | "description">>) =>
+    request<MeetingSeries>(`/api/series/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteSeries: (id: number) =>
+    request<void>(`/api/series/${id}`, { method: "DELETE" }),
+  summarizeSeries: (id: number) =>
+    request<{ series_id: number; summary: string; meetings_analyzed: number }>(
+      `/api/series/${id}/summarize`,
+      { method: "POST" }
+    ),
 
   // Settings
   getSettings: () => request<AppSettings>("/api/settings"),
