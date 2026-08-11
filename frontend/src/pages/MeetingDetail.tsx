@@ -34,6 +34,9 @@ export default function MeetingDetail() {
   const [diarizeMsg, setDiarizeMsg] = useState<string | null>(null);
   // Summary
   const [summarizing, setSummarizing] = useState(false);
+  // Reprocess
+  const [reprocessing, setReprocessing] = useState(false);
+  const [reprocessMsg, setReprocessMsg] = useState<string | null>(null);
 
   // Search within this meeting's transcript
   const [query, setQuery] = useState("");
@@ -128,6 +131,35 @@ export default function MeetingDetail() {
       setDiarizeMsg(e.message || "Summary failed");
     } finally {
       setSummarizing(false);
+    }
+  };
+
+  const runReprocess = async () => {
+    if (
+      !confirm(
+        "Reprocess will re-segment the full audio, re-transcribe everything, " +
+          "and re-identify speakers. Existing transcript will be replaced. Continue?"
+      )
+    )
+      return;
+    setReprocessing(true);
+    setReprocessMsg(null);
+    try {
+      const res = await api.reprocessMeeting(meetingId);
+      setReprocessMsg(
+        `${res.utterances_created} utterances · speakers: ${res.speakers.join(", ") || "none"}`
+      );
+      // Reload everything.
+      const [m, us] = await Promise.all([
+        api.getMeeting(meetingId),
+        api.listUtterances(meetingId),
+      ]);
+      setMeeting(m);
+      setUtterances(us);
+    } catch (e: any) {
+      setReprocessMsg(e.message || "Reprocess failed");
+    } finally {
+      setReprocessing(false);
     }
   };
 
@@ -272,6 +304,15 @@ export default function MeetingDetail() {
         </button>
 
         <button
+          onClick={runReprocess}
+          disabled={reprocessing}
+          className="rounded border border-ember/40 bg-carbon px-3 py-1.5 text-sm text-ember hover:bg-soot disabled:opacity-50 transition"
+          title="Re-segment full audio + re-transcribe + re-identify speakers (global view)"
+        >
+          {reprocessing ? "Reprocessing…" : "↻ Reprocess"}
+        </button>
+
+        <button
           onClick={deleteMeeting}
           className="rounded border border-rule bg-carbon px-3 py-1.5 text-sm text-ash hover:text-ember hover:border-ember/50 transition"
         >
@@ -282,6 +323,11 @@ export default function MeetingDetail() {
       {diarizeMsg && (
         <p className={`text-sm mb-2 ${diarizeMsg.includes("failed") ? "text-ember" : "text-jade"}`}>
           {diarizeMsg}
+        </p>
+      )}
+      {reprocessMsg && (
+        <p className={`text-sm mb-2 ${reprocessMsg.includes("failed") ? "text-ember" : "text-ember"}`}>
+          ↻ Reprocessed: {reprocessMsg}
         </p>
       )}
 

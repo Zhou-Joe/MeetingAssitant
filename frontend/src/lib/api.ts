@@ -119,6 +119,15 @@ export const api = {
       `/api/meetings/${meetingId}/summarize`,
       { method: "POST" }
     ),
+  reprocessMeeting: (meetingId: number, translate = false) =>
+    request<{
+      meeting_id: number;
+      segments_found: number;
+      utterances_created: number;
+      speakers: string[];
+    }>(`/api/meetings/${meetingId}/reprocess?diarize=true&translate=${translate}`, {
+      method: "POST",
+    }),
 
   // Speakers + voiceprint enrollment
   listSpeakers: () => request<Speaker[]>("/api/speakers"),

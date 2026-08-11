@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.models import Meeting, Utterance
 
 router = APIRouter(prefix="/api/meetings", tags=["meetings"])
@@ -185,6 +185,63 @@ async def diarize_meeting(meeting_id: int, db: Session = Depends(get_db)) -> dic
         "meeting_id": meeting_id,
         "utterances_labeled": len(labels),
         "speakers": speakers,
+    }
+
+
+@router.post("/{meeting_id}/reprocess")
+async def reprocess_meeting(
+    meeting_id: int,
+    diarize: bool = True,
+    translate: bool = False,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Re-segment + re-transcribe the full audio, then optionally re-diarize.
+
+    Runs FSMN-VAD on the complete audio file (global view, not incremental),
+    re-transcribes each segment with SenseVoice, replaces all utterances with
+    the improved set, then re-runs speaker diarization on the new segments.
+
+    This gives cleaner segment boundaries and better speaker attribution than
+    the real-time incremental processing.
+    """
+    import asyncio
+
+    from app.services.reprocess import reprocess_meeting as run_reprocess
+
+    meeting = db.get(Meeting, meeting_id)
+    if meeting is None:
+        raise HTTPException(404, "Meeting not found")
+    if not meeting.audio_path:
+        raise HTTPException(400, "No audio saved for this meeting.")
+
+    result = await asyncio.to_thread(
+        run_reprocess, meeting_id, diarize, translate
+    )
+
+    # Optional: translate the new utterances via the LLM.
+    if translate:
+        from app.services.translator import get_translator
+
+        translator = get_translator()
+        db2 = SessionLocal()
+        try:
+            utterances = db2.scalars(
+                select(Utterance).where(Utterance.meeting_id == meeting_id).order_by(Utterance.seq)
+            ).all()
+            for utt in utterances:
+                try:
+                    utt.translation = await translator.translate(utt.text, utt.lang)
+                except Exception:
+                    pass
+            db2.commit()
+        finally:
+            db2.close()
+
+    return {
+        "meeting_id": meeting_id,
+        "segments_found": result.segments_found,
+        "utterances_created": result.utterances_created,
+        "speakers": result.speakers_found,
     }
 
 
