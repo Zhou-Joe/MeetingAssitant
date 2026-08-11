@@ -188,6 +188,26 @@ async def diarize_meeting(meeting_id: int, db: Session = Depends(get_db)) -> dic
     }
 
 
+@router.post("/{meeting_id}/rename-speaker")
+def rename_speaker(meeting_id: int, old_label: str, new_label: str, db: Session = Depends(get_db)) -> dict:
+    """Rename a speaker label across all utterances in this meeting.
+
+    e.g. all utterances with speaker_label='speaker_0' → 'Alice'.
+    """
+    if not new_label.strip():
+        raise HTTPException(400, "New label cannot be empty.")
+    rows = db.scalars(
+        select(Utterance).where(
+            Utterance.meeting_id == meeting_id,
+            Utterance.speaker_label == old_label,
+        )
+    ).all()
+    for utt in rows:
+        utt.speaker_label = new_label.strip()
+    db.commit()
+    return {"meeting_id": meeting_id, "old_label": old_label, "new_label": new_label.strip(), "updated": len(rows)}
+
+
 @router.post("/{meeting_id}/reprocess")
 async def reprocess_meeting(
     meeting_id: int,

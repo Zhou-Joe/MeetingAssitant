@@ -128,6 +128,11 @@ export const api = {
     }>(`/api/meetings/${meetingId}/reprocess?diarize=true&translate=${translate}`, {
       method: "POST",
     }),
+  renameSpeaker: (meetingId: number, oldLabel: string, newLabel: string) =>
+    request<{ meeting_id: number; old_label: string; new_label: string; updated: number }>(
+      `/api/meetings/${meetingId}/rename-speaker?old_label=${encodeURIComponent(oldLabel)}&new_label=${encodeURIComponent(newLabel)}`,
+      { method: "POST" }
+    ),
 
   // Speakers + voiceprint enrollment
   listSpeakers: () => request<Speaker[]>("/api/speakers"),

@@ -163,6 +163,31 @@ export default function MeetingDetail() {
     }
   };
 
+  // Compute distinct speaker labels from utterances.
+  const speakerLabels = useMemo(() => {
+    const labels = utterances
+      .map((u) => u.speaker_label)
+      .filter((l): l is string => l != null && l.length > 0);
+    return [...new Set(labels)];
+  }, [utterances]);
+
+  const [renaming, setRenaming] = useState<string | null>(null); // which label is being renamed
+  const [renameDraft, setRenameDraft] = useState("");
+
+  const doRename = async (oldLabel: string) => {
+    const newName = renameDraft.trim();
+    if (!newName || newName === oldLabel) {
+      setRenaming(null);
+      return;
+    }
+    await api.renameSpeaker(meetingId, oldLabel, newName);
+    // Update local state so the UI reflects the change immediately.
+    setUtterances((prev) =>
+      prev.map((u) => (u.speaker_label === oldLabel ? { ...u, speaker_label: newName } : u))
+    );
+    setRenaming(null);
+  };
+
   if (loading) {
     return (
       <div className="mx-auto max-w-transcript w-full px-6 py-8">
@@ -244,6 +269,49 @@ export default function MeetingDetail() {
         src={`/api/audio/${meeting.id}`}
         className="mt-4 w-full"
       />
+
+      {/* ── Speaker legend + rename ── */}
+      {speakerLabels.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <span className="instrument text-ash">Speakers:</span>
+          {speakerLabels.map((label) => (
+            <span key={label} className="inline-flex items-center gap-1.5">
+              {renaming === label ? (
+                <input
+                  autoFocus
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onBlur={() => doRename(label)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") doRename(label);
+                    if (e.key === "Escape") setRenaming(null);
+                  }}
+                  className="bg-carbon border border-ember rounded px-2 py-0.5 text-sm text-bone focus:outline-none w-28"
+                />
+              ) : (
+                <button
+                  onClick={() => {
+                    setRenameDraft(label);
+                    setRenaming(label);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded border border-rule bg-carbon px-2 py-0.5 text-sm text-bone hover:border-ember/50 transition"
+                  title="Click to rename this speaker"
+                >
+                  <span
+                    className="inline-block h-2 w-2 rounded-full"
+                    style={{
+                      backgroundColor:
+                        speakers.find((s) => s.name === label)?.color ?? "#8B8579",
+                    }}
+                  />
+                  {label}
+                  <span className="text-ash text-xs">✎</span>
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* ── Action bar: search + export + delete ── */}
       <div className="flex flex-wrap items-center gap-3 py-3 mb-2 border-y border-rule sticky top-0 bg-ink/90 backdrop-blur-sm z-10">
