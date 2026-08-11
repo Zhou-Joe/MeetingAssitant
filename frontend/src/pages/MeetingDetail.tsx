@@ -275,7 +275,7 @@ export default function MeetingDetail() {
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <span className="instrument text-ash">Speakers:</span>
           {speakerLabels.map((label) => (
-            <span key={label} className="inline-flex items-center gap-1.5">
+            <span key={label} className="inline-flex items-center gap-1">
               {renaming === label ? (
                 <input
                   autoFocus
@@ -308,6 +308,28 @@ export default function MeetingDetail() {
                   <span className="text-ash text-xs">✎</span>
                 </button>
               )}
+              {/* Register voiceprint from this meeting's audio */}
+              <button
+                onClick={async () => {
+                  try {
+                    const res = await api.enrollFromMeeting(meetingId, label, label);
+                    alert(
+                      `✓ Voiceprint registered for "${res.speaker_name}"\n` +
+                        `${res.audio_seconds}s of audio from ${res.segments_used} segments.\n` +
+                        `Future meetings will auto-identify this speaker.`
+                    );
+                    // Reload speakers list
+                    const spks = await api.listSpeakers();
+                    setSpeakers(spks);
+                  } catch (e: any) {
+                    alert("Registration failed: " + (e.message || e));
+                  }
+                }}
+                className="text-2xs text-jade/70 hover:text-jade transition border border-jade/20 rounded px-1 py-0.5"
+                title="Register this speaker's voiceprint from the meeting audio"
+              >
+                🔊 register
+              </button>
             </span>
           ))}
         </div>

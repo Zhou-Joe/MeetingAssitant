@@ -120,3 +120,29 @@ async def enroll_voiceprint(
         "color": speaker.color,
         "voiceprint_count": len(speaker.voiceprints),
     }
+
+
+@router.post("/enroll-from-meeting/{meeting_id}")
+def enroll_from_meeting(
+    meeting_id: int,
+    speaker_label: str,
+    speaker_name: str = "",
+    color: str = "#E89B4C",
+) -> dict:
+    """Enroll a voiceprint by extracting a speaker's audio from a meeting.
+
+    Pulls all utterances tagged with `speaker_label` from the meeting's saved
+    audio, concatenates them, and computes the embedding. Creates or reuses a
+    Speaker named `speaker_name` (defaults to the label).
+
+    After this, future meetings' diarization will auto-identify this person.
+    """
+    import asyncio
+
+    from app.services.enroll import enroll_from_meeting as run_enroll
+
+    try:
+        result = run_enroll(meeting_id, speaker_label, speaker_name or None, color)
+        return result
+    except ValueError as e:
+        raise HTTPException(400, str(e))

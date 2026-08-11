@@ -133,6 +133,11 @@ export const api = {
       `/api/meetings/${meetingId}/rename-speaker?old_label=${encodeURIComponent(oldLabel)}&new_label=${encodeURIComponent(newLabel)}`,
       { method: "POST" }
     ),
+  enrollFromMeeting: (meetingId: number, speakerLabel: string, speakerName: string) =>
+    request<{ speaker_id: number; speaker_name: string; audio_seconds: number; segments_used: number }>(
+      `/api/speakers/enroll-from-meeting/${meetingId}?speaker_label=${encodeURIComponent(speakerLabel)}&speaker_name=${encodeURIComponent(speakerName)}&color=%23E89B4C`,
+      { method: "POST" }
+    ),
 
   // Speakers + voiceprint enrollment
   listSpeakers: () => request<Speaker[]>("/api/speakers"),
