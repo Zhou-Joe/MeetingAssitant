@@ -270,9 +270,24 @@ async def stream(
             except Exception:
                 pass
 
+    # If no audio arrives for this long, flush whatever's buffered in the ASR.
+    # This is what makes the LAST sentence of a meeting show up live — without
+    # it, the final utterance is stuck in the buffer until someone speaks again
+    # (closing the segment via VAD) or the user hits Stop.
+    _INACTIVITY_FLUSH_SEC = 1.5
+
     try:
         while True:
-            msg = await ws.receive()
+            try:
+                msg = await asyncio.wait_for(
+                    ws.receive(), timeout=_INACTIVITY_FLUSH_SEC
+                )
+            except asyncio.TimeoutError:
+                # No audio for a while — speaker paused or stopped. Flush the
+                # currently-growing segment so it shows up live.
+                async for result in asr.flush_pending(session_id):
+                    await handle_result(result)
+                continue
             if msg["type"] == "websocket.disconnect":
                 break
             # Text frames are control messages from the client.

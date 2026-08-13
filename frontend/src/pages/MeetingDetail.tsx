@@ -401,14 +401,20 @@ export default function MeetingDetail() {
                 className="fixed inset-0 z-10"
                 onClick={() => setExportOpen(false)}
               />
-              <div className="absolute right-0 mt-1 z-20 w-36 rounded border border-rule bg-carbon shadow-lg overflow-hidden">
-                {(["md", "txt", "srt", "json"] as ExportFormat[]).map((f) => (
+              <div className="absolute right-0 mt-1 z-20 w-44 rounded border border-rule bg-carbon shadow-lg overflow-hidden">
+                {([
+                  ["html", "HTML · speakers"],
+                  ["md", "Markdown · speakers"],
+                  ["txt", "TXT"],
+                  ["srt", "SRT subtitles"],
+                  ["json", "JSON"],
+                ] as [ExportFormat, string][]).map(([f, label]) => (
                   <button
                     key={f}
                     onClick={() => doExport(f)}
                     className="block w-full text-left px-3 py-2 text-sm text-bone hover:bg-soot transition"
                   >
-                    .{f}
+                    {label}
                   </button>
                 ))}
               </div>

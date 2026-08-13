@@ -57,6 +57,10 @@ class AsrClient(Protocol):
         """Feed a chunk of 16kHz mono PCM; yield any results triggered."""
         ...
 
+    async def flush_pending(self, session_id: str) -> AsyncIterator[AsrResult]:
+        """Force-emit buffered audio when no new chunks arrive (inactivity)."""
+        ...
+
     async def end_session(self, session_id: str) -> AsyncIterator[AsrResult]:
         """Flush remaining results when the client stops the session."""
         ...
@@ -146,6 +150,10 @@ class StubAsrClient:
             session.word_idx = 0
             session.utterance_idx += 1
 
+    async def flush_pending(self, session_id: str) -> AsyncIterator[AsrResult]:
+        return
+        yield  # stub emits immediately; nothing buffered to flush
+
     async def end_session(self, session_id: str) -> AsyncIterator[AsrResult]:
         session = self._sessions.get(session_id)
         if session is not None:
@@ -232,6 +240,12 @@ class FunasrAsrClient:
                 start_ts=(ts.get("start", 0) or 0) / 1000.0,
                 end_ts=(ts.get("end", 0) or 0) / 1000.0,
             )
+
+    async def flush_pending(self, session_id: str) -> AsyncIterator[AsrResult]:
+        # FunASR WS server flushes on its own cadence; nothing extra to do here.
+        # (The CPU client is the one that buffers and needs explicit flushing.)
+        return
+        yield
 
     async def end_session(self, session_id: str) -> AsyncIterator[AsrResult]:
         conn = self._conns.get(session_id)
@@ -354,10 +368,15 @@ class FunasrCpuClient:
 
     # Run VAD after this much new audio arrives.
     _VAD_CHECK_SEC = 2.0
-    # Fallback: if the only segment is this long (no pause detected yet),
-    # force-flush it so a long monologue isn't held until Stop. Normally VAD
-    # detects a pause and emits the segment long before this kicks in.
-    _FORCE_FLUSH_SEC = 20.0
+    # Stepped VAD cutoff. The first tier uses a longer silence tolerance so
+    # natural pauses inside a normal-length utterance don't split it. Once the
+    # current (still-growing) segment exceeds this length, the tolerance drops
+    # to the second tier so a long monologue flushes sooner rather than
+    # being held until Stop.
+    _VAD_TIER1_SEC = 20.0
+    _VAD_TIER1_SILENCE_MS = 1000   # lenient — natural conversational breaks
+    _VAD_TIER2_SILENCE_MS = 600    # aggressive — long monologue, flush on shorter pause
+    _VAD_TIER2_SEC = 30.0          # hard cap: if still one segment past this, force-flush
 
     def __init__(self) -> None:
         AutoModel = _load_funasr_automodel()
@@ -411,18 +430,49 @@ class FunasrCpuClient:
         import numpy as np
 
         samples = np.asarray(session.buffer, dtype=np.float32) / 32768.0
-        vad_segments = await self._run_vad(samples)
+        # Stepped VAD: pick the silence tolerance based on how long the
+        # current (still-growing) segment is. Short segment → lenient
+        # (don't split on a natural breath). Long segment → aggressive
+        # (flush on the next short pause so it's not held forever).
+        silence_ms = self._VAD_TIER1_SILENCE_MS
+        vad_segments = await self._run_vad(samples, silence_ms=silence_ms)
+
+        # If VAD produced segments, the last one is still growing. If it's
+        # already past the tier-1 threshold, re-run with the aggressive
+        # silence tolerance so a long monologue closes sooner.
+        force_flush_tail = False
+        if vad_segments:
+            last_start_ms, _ = vad_segments[-1]
+            cur_len_sec = (len(session.buffer) / 16000) - (last_start_ms / 1000.0)
+            if cur_len_sec > self._VAD_TIER1_SEC:
+                silence_ms = self._VAD_TIER2_SILENCE_MS
+                vad_segments = await self._run_vad(samples, silence_ms=silence_ms)
+                # After the aggressive re-run, if the tail segment is STILL the
+                # only one and has grown past the tier-2 hard cap (speaker just
+                # won't stop), force-flush it so the user sees *something* live
+                # instead of waiting until Stop.
+                if len(vad_segments) == 1:
+                    last_start_ms2, _ = vad_segments[-1]
+                    cur_len_sec2 = (len(session.buffer) / 16000) - (last_start_ms2 / 1000.0)
+                    if cur_len_sec2 > self._VAD_TIER2_SEC:
+                        force_flush_tail = True
 
         if not vad_segments:
             return
 
         # Decide which segments to emit:
         #   - All segments except the last are "closed" (silence detected after).
-        #   - The last segment is still growing — UNLESS it's already long
-        #     enough that forcing a flush is better than waiting indefinitely.
-        #     Without this, a long monologue (no pause) never shows until Stop.
+        #   - The last segment is still growing — keep buffering it until a
+        #     pause closes it. The stepped VAD ensures a very long monologue
+        #     drops to the aggressive silence tolerance, so it closes on the
+        #     next short pause instead of being held until Stop.
+        #   - force_flush_tail: the tail segment exceeded the tier-2 hard cap
+        #     (no pause at all), so emit it too — otherwise the user sees
+        #     nothing live until they hit Stop.
         to_emit: list[tuple[int, int]] = []
-        if len(vad_segments) > 1:
+        if force_flush_tail:
+            to_emit = list(vad_segments)
+        elif len(vad_segments) > 1:
             to_emit = vad_segments[:-1]
 
         for start_ms, end_ms in to_emit:
@@ -451,8 +501,16 @@ class FunasrCpuClient:
                     session.buffer = session.buffer[keep_from_sample:]
                     session.buffer_offset_ms += keep_from_ms
 
-    async def _run_vad(self, samples: "np.ndarray") -> list[tuple[int, int]]:
-        """Run FSMN-VAD, return list of (start_ms, end_ms)."""
+    async def _run_vad(
+        self,
+        samples: "np.ndarray",
+        silence_ms: int = _VAD_TIER1_SILENCE_MS,
+    ) -> list[tuple[int, int]]:
+        """Run FSMN-VAD, return list of (start_ms, end_ms).
+
+        `silence_ms` controls `max_end_silence_time` — how many ms of silence
+        closes a segment. Caller picks it per the stepped-VAD policy.
+        """
 
         def _infer():
             vad, _ = self._ensure_models()
@@ -460,9 +518,9 @@ class FunasrCpuClient:
                 input=samples,
                 cache={},
                 batch_size=1,
-                threshold=0.85,          # higher = stricter speech detection
-                max_end_silence_time=1000,  # ms of silence to close a segment
-                speech_to_sil_time=200,    # min speech before a close counts
+                threshold=0.85,               # higher = stricter speech detection
+                max_end_silence_time=silence_ms,  # ms of silence to close a segment
+                speech_to_sil_time=200,        # min speech before a close counts
             )
             return res[0].get("value", []) if res else []
 
@@ -506,6 +564,45 @@ class FunasrCpuClient:
             start_ts=start_ms / 1000.0,
             end_ts=end_ms / 1000.0,
         )
+
+    async def flush_pending(self, session_id: str) -> AsyncIterator[AsrResult]:
+        """Force-emit the currently-growing segment without waiting for VAD.
+
+        Called when audio has stopped arriving (the speaker finished their last
+        sentence and paused). Without this, the last utterance of any meeting
+        is stuck in the buffer until either more audio closes it via VAD or the
+        user hits Stop. This guarantees the user sees the last sentence live.
+
+        Strategy: run VAD once on the current buffer. If it yields segments,
+        emit ALL of them (including the tail) and clear the buffer — the tail
+        is the unfinished sentence and we flush it as-is.
+        """
+        session = self._sessions.get(session_id)
+        if session is None or session.finished:
+            return
+        if len(session.buffer) < 1600:  # < 0.1s — nothing to flush
+            return
+
+        import numpy as np
+
+        samples = np.asarray(session.buffer, dtype=np.float32) / 32768.0
+        vad_segments = await self._run_vad(samples)
+        if not vad_segments:
+            # VAD found no speech boundary — but we have ≥0.1s of audio. Flush
+            # it as one segment anyway (edge case: very short trailing clip).
+            vad_segments = [(0, int(len(session.buffer) / 16000 * 1000))]
+
+        for start_ms, end_ms in vad_segments:
+            seg = self._slice(samples, start_ms, end_ms)
+            if len(seg) < 1600:
+                continue
+            abs_start = start_ms + session.buffer_offset_ms
+            abs_end = end_ms + session.buffer_offset_ms
+            yield await self._transcribe(session, seg, abs_start, abs_end)
+
+        # We emitted everything — clear the buffer so it isn't re-flushed.
+        session.buffer.clear()
+        session.buffer_offset_ms += int(len(samples) / 16000 * 1000)
 
     async def end_session(self, session_id: str) -> AsyncIterator[AsrResult]:
         session = self._sessions.get(session_id)
