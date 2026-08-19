@@ -97,6 +97,8 @@ Record a meeting — get a live bilingual transcript with identified speakers, A
 
 ## 🚀 Installation & Setup
 
+> 🪟 **Windows 部署**（uv + 国内镜像 + NVIDIA GPU）：见 [docs/DEPLOY-WINDOWS.md](docs/DEPLOY-WINDOWS.md)
+
 ### 1. Clone
 
 ```bash
