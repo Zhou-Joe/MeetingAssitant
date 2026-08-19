@@ -393,14 +393,19 @@ class FunasrCpuClient:
         if self._asr is None:
             from funasr import AutoModel  # type: ignore
 
-            logger.info("loading FSMN-VAD + SenseVoice-Small from ModelScope…")
+            from app.gpu import pick_device
+
+            device = pick_device()
+            logger.info("loading FSMN-VAD + SenseVoice-Small from ModelScope (device=%s)…", device)
             self._vad = AutoModel(
                 model="iic/speech_fsmn_vad_zh-cn-16k-common-pytorch",
                 disable_update=True,
+                device=device,
             )
             self._asr = AutoModel(
                 model="iic/SenseVoiceSmall",
                 disable_update=True,
+                device=device,
             )
             logger.info("VAD + SenseVoice loaded.")
         return self._vad, self._asr

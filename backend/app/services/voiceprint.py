@@ -34,9 +34,12 @@ def _get_embed_model():
         from funasr import AutoModel
 
         logger.info("loading ERes2NetV2 speaker embedding model…")
+        from app.gpu import pick_device
+
         _EmbedModel = AutoModel(
             model="iic/speech_eres2netv2_sv_zh-cn_16k-common",
             disable_update=True,
+            device=pick_device(),
         )
         logger.info("ERes2NetV2 loaded.")
     return _EmbedModel

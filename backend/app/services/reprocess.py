@@ -72,9 +72,13 @@ def reprocess_meeting(
 
     # ── 2. Global VAD segmentation ──
     logger.info("reprocess: loading FSMN-VAD…")
+    from app.gpu import pick_device
+
+    device = pick_device()
     vad_model = AutoModel(
         model="iic/speech_fsmn_vad_zh-cn-16k-common-pytorch",
         disable_update=True,
+        device=device,
     )
     vad_res = vad_model.generate(
         input=samples,
@@ -89,7 +93,7 @@ def reprocess_meeting(
 
     # ── 3. Transcribe each segment with SenseVoice ──
     logger.info("reprocess: loading SenseVoice…")
-    asr_model = AutoModel(model="iic/SenseVoiceSmall", disable_update=True)
+    asr_model = AutoModel(model="iic/SenseVoiceSmall", disable_update=True, device=device)
 
     new_utterances: list[dict] = []
     for i, (start_ms, end_ms) in enumerate(vad_segments):
