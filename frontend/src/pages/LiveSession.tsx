@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAudioCapture } from "../hooks/useAudioCapture";
 import { useLiveTranscript } from "../hooks/useLiveTranscript";
-import { api } from "../lib/api";
+import { api, type MeetingSeries } from "../lib/api";
 import TranscriptEntry from "../components/TranscriptEntry";
 
 /**
@@ -13,13 +13,34 @@ import TranscriptEntry from "../components/TranscriptEntry";
  * stream below. The whole job of this page is "watch two languages arrive".
  */
 
+/** Mirror of the backend's suffix logic, for the live title preview. */
+function suffixFor(frequency?: string | null): string {
+  const d = new Date();
+  if (frequency === "weekly" || frequency === "biweekly") {
+    // ISO week number
+    const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const day = t.getUTCDay() || 7;
+    t.setUTCDate(t.getUTCDate() + 4 - day);
+    const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+    const week = Math.ceil(((t.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+    return frequency === "weekly" ? `W${week}` : `B${Math.ceil(week / 2)}`;
+  }
+  if (frequency === "monthly") {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  }
+  return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 export default function LiveSession() {
   const [title, setTitle] = useState("");
   const [elapsed, setElapsed] = useState(0); // seconds
   const [enableMic, setEnableMic] = useState(true);
   const [enableDisplay, setEnableDisplay] = useState(false);
   const [showTranslation, setShowTranslation] = useState(true);
-  // Post-session: title editing + summary
+  // Pre-roll: optionally start the meeting inside an existing series, so it
+  // gets grouped + titled (W## / B## / YYYY-MM) by the series' recurrence.
+  const [allSeries, setAllSeries] = useState<MeetingSeries[]>([]);
+  const [seriesId, setSeriesId] = useState<number | null>(null);
   // Post-session: title editing + summary
   const [savedTitle, setSavedTitle] = useState("");
   const [editingTitle, setEditingTitle] = useState(false);
@@ -27,13 +48,28 @@ export default function LiveSession() {
   const [summary, setSummary] = useState<string | null>(null);
   const [summarizing, setSummarizing] = useState(false);
 
-  const { finals, partial, meetingId, status, error, connect, disconnect, sendAudio, setTranslationEnabled } =
+  const { finals, partial, meetingId, serverTitle, status, error, connect, disconnect, sendAudio, setTranslationEnabled } =
     useLiveTranscript(title || "Untitled session");
+
+  useEffect(() => {
+    api.listSeries().then(setAllSeries).catch(() => {});
+  }, []);
+
+  const selectedSeries = allSeries.find((s) => s.id === seriesId) ?? null;
+  const titleSuffix = suffixFor(selectedSeries?.frequency);
 
   const { start: startCapture, stop: stopCapture, status: micStatus, error: micError, level, sources: activeSources } =
     useAudioCapture(sendAudio);
 
   const running = status === "live" || status === "connecting";
+
+  // Adopt the server-side title (with the auto-appended date) for display
+  // once the meeting exists.
+  useEffect(() => {
+    if (serverTitle) {
+      setSavedTitle(serverTitle);
+    }
+  }, [serverTitle]);
 
   // Elapsed timer — runs only while live.
   useEffect(() => {
@@ -46,7 +82,7 @@ export default function LiveSession() {
   }, [running]);
 
   const begin = (resumeMeetingId?: number) => {
-    connect(resumeMeetingId);
+    connect(resumeMeetingId, seriesId);
     // Build the list of sources to capture based on checkboxes.
     const srcs: ("mic" | "display")[] = [];
     if (enableMic) srcs.push("mic");
@@ -57,7 +93,7 @@ export default function LiveSession() {
   const end = () => {
     stopCapture();
     disconnect();
-    setSavedTitle(title || "Untitled session");
+    setSavedTitle(serverTitle || title || "Untitled session");
   };
 
   // Post-session: rename the meeting.
@@ -80,9 +116,12 @@ export default function LiveSession() {
   const runSummary = async () => {
     if (!meetingId) return;
     setSummarizing(true);
+    setSummary("");
     try {
-      const res = await api.summarizeMeeting(meetingId);
-      setSummary(res.summary);
+      const full = await api.summarizeMeetingStream(meetingId, (d) =>
+        setSummary((s) => (s ?? "") + d)
+      );
+      if (!full) throw new Error();
     } catch {
       setSummary("Summary failed — is the translator endpoint configured?");
     } finally {
@@ -126,14 +165,43 @@ export default function LiveSession() {
           <>
             <label className="block">
               <span className="instrument block mb-2">Session title</span>
-              <input
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. 季度回顾 · Quarterly review"
-                className="w-full bg-transparent border-b border-rule focus:border-ember py-2 font-display text-2xl placeholder:text-ash/50 focus:outline-none transition-colors"
-              />
+              <div className="flex items-baseline gap-2 border-b border-rule focus-within:border-ember py-2 transition-colors">
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="flex-1 min-w-0 bg-transparent font-display text-2xl placeholder:text-ash/50 focus:outline-none"
+                />
+                <span className="font-display text-2xl text-ash shrink-0">
+                  · {titleSuffix}
+                </span>
+              </div>
             </label>
+
+            {/* Part of a series? — recurrence drives the suffix above */}
+            {allSeries.length > 0 && (
+              <div className="mt-3">
+                <span className="instrument block mb-1">Part of series (optional)</span>
+                <select
+                  value={seriesId ?? ""}
+                  onChange={(e) => setSeriesId(e.target.value ? Number(e.target.value) : null)}
+                  className="bg-carbon border border-rule focus:border-ember rounded px-2 py-1.5 text-sm text-bone focus:outline-none"
+                >
+                  <option value="">— none —</option>
+                  {allSeries.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.title}
+                      {s.frequency ? ` · ${s.frequency}` : ""}
+                    </option>
+                  ))}
+                </select>
+                {selectedSeries?.frequency && (
+                  <span className="instrument ml-3 text-jade/80">
+                    {selectedSeries.frequency} · title becomes “{title.trim() || "Untitled session"} · {titleSuffix}”
+                  </span>
+                )}
+              </div>
+            )}
 
             {/* Audio source — can enable both at once */}
             <div className="mt-4">
@@ -175,7 +243,7 @@ export default function LiveSession() {
         ) : (
           <div>
             <h1 className="font-display text-2xl tracking-tightish">
-              {title || "Untitled session"}
+              {serverTitle || title || "Untitled session"}
             </h1>
             <p className="instrument mt-1 text-ash">
               {meetingId ? `meeting #${meetingId}` : "starting…"}
@@ -191,7 +259,7 @@ export default function LiveSession() {
           <div className="flex items-center gap-2">
             <span
               className={`inline-block h-2.5 w-2.5 rounded-full ${
-                running ? "bg-ember animate-ember-pulse" : "bg-ember-dim"
+                running ? "bg-alert animate-ember-pulse" : "bg-alert/30"
               }`}
               aria-hidden
             />
@@ -288,7 +356,7 @@ export default function LiveSession() {
         </div>
 
         {(error || micError) && (
-          <p className="mt-2 text-sm text-ember">
+          <p className="mt-2 text-sm text-alert">
             {error || micError}
             {micStatus === "denied" &&
               " — allow microphone access in your browser settings."}
@@ -396,10 +464,17 @@ export default function LiveSession() {
             />
 
             {/* Summary */}
-            {summary && (
+            {(summary || summarizing) && (
               <div className="mb-3 rounded bg-ink/50 p-3">
-                <span className="instrument text-ash block mb-1">Summary</span>
-                <p className="text-sm text-bone whitespace-pre-wrap">{summary}</p>
+                <span className="instrument text-ash block mb-1">
+                  Summary{summarizing ? " · generating…" : ""}
+                </span>
+                <p className="text-sm text-bone whitespace-pre-wrap">
+                  {summary}
+                  {summarizing && (
+                    <span className="inline-block w-2 h-4 ml-0.5 bg-ember animate-cursor-blink align-text-bottom" />
+                  )}
+                </p>
               </div>
             )}
 

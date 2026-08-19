@@ -13,7 +13,7 @@ const DEFAULTS: AppSettings = {
   asr_backend: "stub",
   funasr_ws_url: "ws://localhost:10095",
   translator_enabled: true,
-  translator_base_url: "http://192.168.1.16:1234/v1",
+  translator_base_url: "",
   translator_model: "lfm2.5-2.6b-mlx",
   translator_api_key: "not-needed",
 };
@@ -114,7 +114,7 @@ export default function Settings() {
         configure transcription & translation backends · saved automatically
       </p>
 
-      {error && <p className="mt-4 text-ember">{error}</p>}
+      {error && <p className="mt-4 text-alert">{error}</p>}
 
       {/* ── Translation ── */}
       <Section title="Translation" hint="OpenAI-compatible endpoint — LM Studio or vLLM">
@@ -122,7 +122,7 @@ export default function Settings() {
           <input
             type="text"
             {...field("translator_base_url")}
-            placeholder="http://192.168.1.16:1234/v1"
+            placeholder="http://127.0.0.1:1234/v1"
             className={inputCls}
           />
         </Field>
@@ -158,7 +158,7 @@ export default function Settings() {
           </button>
           {test && (
             <span
-              className={`text-sm ${test.ok ? "text-jade" : "text-ember"}`}
+              className={`text-sm ${test.ok ? "text-jade" : "text-alert"}`}
             >
               {test.ok ? "✓ " : "✗ "}
               {test.detail}

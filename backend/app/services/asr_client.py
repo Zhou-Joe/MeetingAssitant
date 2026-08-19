@@ -460,17 +460,29 @@ class FunasrCpuClient:
         if not vad_segments:
             return
 
+        # Is the last segment still growing, or has the VAD already closed it?
+        # FSMN-VAD closes a segment once `max_end_silence_time` of trailing
+        # silence has passed — the segment's end_ms then sits well before the
+        # end of the buffer. If the gap between the segment end and the buffer
+        # end has reached the silence tolerance, the segment is FINAL (the
+        # speaker stopped) and must be emitted now. Only a tail that ends at
+        # the buffer's edge is genuinely still growing.
+        # Without this, the last sentence of a meeting never shows live: audio
+        # frames keep arriving (mic silence is still frames), so no inactivity
+        # timeout ever fires, and the closed segment sits in the buffer until
+        # someone speaks again or the user hits Stop.
+        buffer_end_ms = len(session.buffer) / 16000.0 * 1000.0
+        tail_end_ms = vad_segments[-1][1]
+        tail_closed = (buffer_end_ms - tail_end_ms) >= silence_ms
+
         # Decide which segments to emit:
         #   - All segments except the last are "closed" (silence detected after).
-        #   - The last segment is still growing — keep buffering it until a
-        #     pause closes it. The stepped VAD ensures a very long monologue
-        #     drops to the aggressive silence tolerance, so it closes on the
-        #     next short pause instead of being held until Stop.
-        #   - force_flush_tail: the tail segment exceeded the tier-2 hard cap
-        #     (no pause at all), so emit it too — otherwise the user sees
-        #     nothing live until they hit Stop.
+        #   - The last segment is emitted too when either:
+        #       a) tail_closed — VAD already closed it (speaker stopped), or
+        #       b) force_flush_tail — it grew past the tier-2 hard cap with no
+        #          pause at all, so we cut it so the user sees *something* live.
         to_emit: list[tuple[int, int]] = []
-        if force_flush_tail:
+        if force_flush_tail or tail_closed:
             to_emit = list(vad_segments)
         elif len(vad_segments) > 1:
             to_emit = vad_segments[:-1]
@@ -492,7 +504,10 @@ class FunasrCpuClient:
         if to_emit:
             last_emitted = to_emit[-1]
             if last_emitted == vad_segments[-1]:
-                # We emitted everything (including the force-flushed tail).
+                # We emitted everything (closed tail or force-flush). Advance
+                # the absolute offset by the full buffer length before
+                # clearing, or subsequent timestamps would restart at ~0.
+                session.buffer_offset_ms += int(len(session.buffer) / 16000 * 1000)
                 session.buffer.clear()
             else:
                 keep_from_ms = vad_segments[-1][0]

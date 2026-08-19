@@ -63,7 +63,7 @@ export default function Speakers() {
         enroll voiceprints so diarization can name speakers automatically
       </p>
 
-      {error && <p className="mt-4 text-ember">{error}</p>}
+      {error && <p className="mt-4 text-alert">{error}</p>}
 
       {/* Add new speaker */}
       <div className="mt-6 flex gap-2">

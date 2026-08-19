@@ -23,9 +23,9 @@ const LANG_LABEL: Record<string, string> = {
 
 // Left rule color encodes the *spoken* language.
 const RULE_BY_LANG: Record<string, string> = {
-  zh: "bg-ember",
+  zh: "bg-ochre",
   en: "bg-jade",
-  mixed: "bg-gradient-to-b from-ember to-jade",
+  mixed: "bg-gradient-to-b from-ochre to-jade",
   unknown: "bg-ash",
 };
 

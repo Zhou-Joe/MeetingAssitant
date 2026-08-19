@@ -2,12 +2,15 @@
 //
 // Design tokens for MeetingAssistant.
 //
-// Identity: a bilingual meeting "tape deck" — a focused, warm-dark workbench
-// borrowed from the world of reel-to-reel recorders and interpreter booths.
-// Colors are warm (not neutral zinc) on purpose; the ember accent is the
-// recorder-LED warm amber, jade a quiet secondary. Fonts pair a characterful
-// serif display (Fraunces) with a humanist sans body (Inter + Noto Sans SC for
-// parity CJK weight) and a mono for instrument-style timestamps (JetBrains).
+// Identity: "office daylight" — a calm, cool-lit workspace for reviewing
+// bilingual meeting records. White cards on a faint gray-blue day surface,
+// slate text, hairline grid rules, and ONE deep bottle-green accent that
+// carries actions and success states. Red is reserved strictly for errors
+// and the LIVE/REC signal; ochre marks the 中文 side of the bilingual pair
+// (teal-green marks EN), so language never fights with brand green.
+// Fonts pair a characterful serif display (Fraunces) with a humanist sans
+// body (Inter + Noto Sans SC for parity CJK weight) and a mono for
+// instrument-style timestamps (JetBrains).
 //
 export default {
   content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
@@ -15,18 +18,21 @@ export default {
     extend: {
       colors: {
         // backgrounds
-        ink: "#171614", // page — warm near-black, not zinc
-        carbon: "#26241f", // surface / card, floats off ink
-        soot: "#322e28", // raised surface / hover
+        ink: "#F6F8FA", // page — cool daylight white
+        carbon: "#FFFFFF", // surface / card, floats off the day-gray page
+        soot: "#EDF0F3", // raised surface / hover fill
         // text
-        bone: "#E8E4DA", // primary text — bone-white, low glare
-        ash: "#8B8579", // secondary text, labels, timestamps
+        bone: "#24292F", // primary text — slate, near-black
+        ash: "#6A737D", // secondary text, labels, timestamps
         // accents (used with restraint)
-        ember: "#E89B4C", // recorder-LED amber — recording, focus, primary action
-        "ember-dim": "#7a5428", // resting state of ember
-        jade: "#6FAE8A", // translation-success marker, secondary accent
+        ember: "#166E4D", // bottle green — primary action, active, focus
+        "ember-dim": "#DCEBE2", // resting / tinted state of the green
+        jade: "#0F766E", // teal — translations, EN language, success
+        // semantics
+        alert: "#C2402A", // errors + LIVE/REC recording signal (only)
+        ochre: "#B45309", // 中文 language marker (paired with jade for EN)
         // lines
-        rule: "#3a3631", // hairline dividers
+        rule: "#E1E5EA", // hairline dividers / grid lines
       },
       fontFamily: {
         display: ['Fraunces', 'Georgia', 'serif'],

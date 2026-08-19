@@ -35,6 +35,33 @@ export default function MeetingDetail() {
   const [diarizeMsg, setDiarizeMsg] = useState<string | null>(null);
   // Summary
   const [summarizing, setSummarizing] = useState(false);
+  // Live-streamed summary text (shown while generating; also used to keep a
+  // freshly generated series overview visible on this page)
+  const [streamSummary, setStreamSummary] = useState<string | null>(null);
+  const [streamKind, setStreamKind] = useState<"meeting" | "series" | null>(null);
+  // Manual summary replacement (e.g. paste a better summary from company Copilot)
+  const [editingSummary, setEditingSummary] = useState(false);
+  const [summaryDraft, setSummaryDraft] = useState("");
+  const [savingSummary, setSavingSummary] = useState(false);
+
+  const startSummaryEdit = () => {
+    setSummaryDraft(meeting?.summary ?? "");
+    setEditingSummary(true);
+  };
+
+  const saveSummary = async () => {
+    setSavingSummary(true);
+    try {
+      const updated = await api.updateMeeting(meetingId, { summary: summaryDraft });
+      setMeeting(updated);
+      // A manually saved meeting summary replaces any stale stream display.
+      setStreamSummary(null);
+      setStreamKind(null);
+      setEditingSummary(false);
+    } finally {
+      setSavingSummary(false);
+    }
+  };
   // Reprocess
   const [reprocessing, setReprocessing] = useState(false);
   const [reprocessMsg, setReprocessMsg] = useState<string | null>(null);
@@ -62,13 +89,17 @@ export default function MeetingDetail() {
     setSummaryOpen(false);
     if (!meeting?.series_id) return;
     setSummarizing(true);
+    setStreamKind("series");
+    setStreamSummary("");
     try {
-      const res = await api.summarizeSeries(meeting.series_id);
-      alert(
-        `Series overview generated (${res.meetings_analyzed} meetings analyzed).\nView it on the series page.`
+      const full = await api.summarizeSeriesStream(meeting.series_id, (d) =>
+        setStreamSummary((s) => s + d)
       );
+      if (!full) throw new Error("Series overview unavailable — is the translator endpoint enabled?");
     } catch (e: any) {
       setDiarizeMsg(e.message || "Series overview failed");
+      setStreamSummary(null);
+      setStreamKind(null);
     } finally {
       setSummarizing(false);
     }
@@ -162,11 +193,20 @@ export default function MeetingDetail() {
 
   const runSummarize = async () => {
     setSummarizing(true);
+    setStreamKind("meeting");
+    setStreamSummary("");
     try {
-      const res = await api.summarizeMeeting(meetingId);
-      setMeeting((m) => (m ? { ...m, summary: res.summary } : m));
+      const full = await api.summarizeMeetingStream(meetingId, (d) =>
+        setStreamSummary((s) => s + d)
+      );
+      if (!full) throw new Error("Summary unavailable — is the translator endpoint enabled?");
+      setMeeting((m) => (m ? { ...m, summary: full } : m));
+      setStreamSummary(null);
+      setStreamKind(null);
     } catch (e: any) {
       setDiarizeMsg(e.message || "Summary failed");
+      setStreamSummary(null);
+      setStreamKind(null);
     } finally {
       setSummarizing(false);
     }
@@ -212,17 +252,26 @@ export default function MeetingDetail() {
   const [renaming, setRenaming] = useState<string | null>(null); // which label is being renamed
   const [renameDraft, setRenameDraft] = useState("");
 
+  // Rename a diarization label across every utterance in this meeting.
+  const bulkRename = async (oldLabel: string, newName: string) => {
+    if (!newName || newName === oldLabel) return;
+    try {
+      await api.renameSpeaker(meetingId, oldLabel, newName);
+      setUtterances((prev) =>
+        prev.map((u) => (u.speaker_label === oldLabel ? { ...u, speaker_label: newName } : u))
+      );
+    } catch (e: any) {
+      setDiarizeMsg(e.message || "Rename failed");
+    }
+  };
+
   const doRename = async (oldLabel: string) => {
     const newName = renameDraft.trim();
     if (!newName || newName === oldLabel) {
       setRenaming(null);
       return;
     }
-    await api.renameSpeaker(meetingId, oldLabel, newName);
-    // Update local state so the UI reflects the change immediately.
-    setUtterances((prev) =>
-      prev.map((u) => (u.speaker_label === oldLabel ? { ...u, speaker_label: newName } : u))
-    );
+    await bulkRename(oldLabel, newName);
     setRenaming(null);
   };
 
@@ -239,7 +288,7 @@ export default function MeetingDetail() {
         <Link to="/" className="instrument text-ash hover:text-bone transition">
           ← all meetings
         </Link>
-        <p className="mt-4 text-ember">{error || "Meeting not found."}</p>
+        <p className="mt-4 text-alert">{error || "Meeting not found."}</p>
       </div>
     );
   }
@@ -290,16 +339,66 @@ export default function MeetingDetail() {
         </div>
       </header>
 
-      {/* ── Summary (if generated) ── */}
-      {meeting.summary && (
+      {/* ── Summary (streaming / generated / manually replaced) ── */}
+      {(editingSummary || streamSummary !== null || meeting.summary) && (
         <section className="mt-4 mb-2 rounded-md border border-rule bg-carbon/50 p-4">
           <div className="flex items-center gap-2 mb-2">
             <h2 className="instrument text-ash">Summary</h2>
-            <span className="instrument text-jade/70">📝 this meeting</span>
+            {streamKind === "series" ? (
+              <span className="instrument text-jade/70">📊 series overview</span>
+            ) : (
+              <span className="instrument text-jade/70">📝 this meeting</span>
+            )}
+            {summarizing && (
+              <span className="instrument text-ember animate-ember-pulse">generating…</span>
+            )}
+            {/* Manual replace — edit button on the right */}
+            {!summarizing && !editingSummary && streamKind !== "series" && (
+              <button
+                onClick={startSummaryEdit}
+                className="ml-auto instrument text-ash hover:text-ember transition"
+                title="Replace this summary — paste a better one from anywhere"
+              >
+                ✎ replace
+              </button>
+            )}
           </div>
-          <div className="text-sm text-bone whitespace-pre-wrap leading-relaxed">
-            {meeting.summary}
-          </div>
+
+          {editingSummary ? (
+            <div className="space-y-2">
+              <textarea
+                value={summaryDraft}
+                onChange={(e) => setSummaryDraft(e.target.value)}
+                rows={10}
+                placeholder="Paste or write the meeting minutes…"
+                autoFocus
+                className="w-full bg-carbon border border-rule focus:border-ember rounded px-2 py-1.5 text-sm text-bone placeholder:text-ash/50 focus:outline-none resize-y"
+              />
+              <div className="flex gap-2">
+                <button
+                  onClick={saveSummary}
+                  disabled={savingSummary}
+                  className="rounded bg-ember px-3 py-1 text-xs font-medium text-ink hover:brightness-110 disabled:opacity-50"
+                >
+                  {savingSummary ? "Saving…" : "Save"}
+                </button>
+                <button
+                  onClick={() => setEditingSummary(false)}
+                  disabled={savingSummary}
+                  className="rounded border border-rule px-3 py-1 text-xs text-ash hover:text-bone disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="text-sm text-bone whitespace-pre-wrap leading-relaxed">
+              {streamSummary !== null ? streamSummary : meeting.summary}
+              {summarizing && streamSummary !== null && (
+                <span className="inline-block w-2 h-4 ml-0.5 bg-ember animate-cursor-blink align-text-bottom" />
+              )}
+            </div>
+          )}
         </section>
       )}
 
@@ -342,7 +441,7 @@ export default function MeetingDetail() {
                     className="inline-block h-2 w-2 rounded-full"
                     style={{
                       backgroundColor:
-                        speakers.find((s) => s.name === label)?.color ?? "#8B8579",
+                        speakers.find((s) => s.name === label)?.color ?? "#6A737D",
                     }}
                   />
                   {label}
@@ -529,17 +628,17 @@ export default function MeetingDetail() {
       </div>
 
       {diarizeMsg && (
-        <p className={`text-sm mb-2 ${diarizeMsg.includes("failed") ? "text-ember" : "text-jade"}`}>
+        <p className={`text-sm mb-2 ${diarizeMsg.includes("failed") ? "text-alert" : "text-jade"}`}>
           {diarizeMsg}
         </p>
       )}
       {reprocessMsg && (
-        <p className={`text-sm mb-2 ${reprocessMsg.includes("failed") ? "text-ember" : "text-ember"}`}>
+        <p className={`text-sm mb-2 ${reprocessMsg.includes("failed") ? "text-alert" : "text-jade"}`}>
           ↻ Reprocessed: {reprocessMsg}
         </p>
       )}
 
-      {/* ── Transcript ── */}
+      {/* ── Transcript (own scroll region; header/actions stay put) ── */}
       {utterances.length === 0 ? (
         <div className="py-20 text-center">
           <p className="font-display italic text-lg text-ash">
@@ -554,18 +653,28 @@ export default function MeetingDetail() {
           No utterances match “{query}”.
         </p>
       ) : (
-        <ol>
-          {filtered.map((u, i) => (
-            <EditableEntry
-              key={u.id}
-              utterance={u}
-              index={i + 1}
-              speakers={speakers}
-              onChange={onUtteranceChange}
-            />
-          ))}
-        </ol>
+        <div className="mt-2 max-h-[65vh] overflow-y-auto overscroll-contain rounded-md border border-rule bg-carbon/30 px-4">
+          <ol className="divide-y divide-rule">
+            {filtered.map((u, i) => (
+              <EditableEntry
+                key={u.id}
+                utterance={u}
+                index={i + 1}
+                speakers={speakers}
+                onChange={onUtteranceChange}
+                onBulkRename={bulkRename}
+              />
+            ))}
+          </ol>
+        </div>
       )}
+
+      {/* Shared datalist for the per-row speaker inputs (pick or type). */}
+      <datalist id="speaker-name-options">
+        {speakers.map((s) => (
+          <option key={s.id} value={s.name} />
+        ))}
+      </datalist>
     </div>
   );
 }

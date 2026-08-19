@@ -40,18 +40,29 @@ export function useLiveTranscript(title: string) {
     lang: string;
   } | null>(null);
   const [meetingId, setMeetingId] = useState<number | null>(null);
+  const [serverTitle, setServerTitle] = useState<string | null>(null);
   const [status, setStatus] = useState<StreamStatus>("idle");
   const [error, setError] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  // Reconnect bookkeeping: a live session that drops mid-meeting resumes the
+  // same meeting automatically instead of forcing the user to notice + resume.
+  const intentionalCloseRef = useRef(false);
+  const retriesRef = useRef(0);
+  const meetingIdRef = useRef<number | null>(null);
 
-  const connect = useCallback((resumeMeetingId?: number) => {
+  const connect = useCallback((resumeMeetingId?: number, seriesId?: number | null) => {
     if (wsRef.current) return;
+    intentionalCloseRef.current = false;
     setStatus("connecting");
     setError(null);
-    const params = resumeMeetingId
-      ? `meeting_id=${resumeMeetingId}`
-      : `title=${encodeURIComponent(title)}`;
+    let params: string;
+    if (resumeMeetingId) {
+      params = `meeting_id=${resumeMeetingId}`;
+    } else {
+      params = `title=${encodeURIComponent(title)}`;
+      if (seriesId) params += `&series_id=${seriesId}`;
+    }
     const url = `${location.protocol === "https:" ? "wss" : "ws"}://${
       location.host
     }/ws/stream?${params}`;
@@ -70,6 +81,9 @@ export function useLiveTranscript(title: string) {
       switch (msg.type) {
         case "ready":
           setMeetingId(msg.meeting_id);
+          meetingIdRef.current = msg.meeting_id;
+          retriesRef.current = 0; // healthy connection — reset retry budget
+          if (msg.title) setServerTitle(msg.title);
           break;
         case "partial":
           setPartial({ text: msg.text, lang: msg.lang });
@@ -106,11 +120,26 @@ export function useLiveTranscript(title: string) {
     };
     ws.onerror = () => {
       setError("WebSocket error.");
-      setStatus("error");
     };
     ws.onclose = () => {
-      setStatus("closed");
       wsRef.current = null;
+      // Auto-resume: an unexpected drop mid-session reconnects to the same
+      // meeting (server continues utterance numbering) up to 3 times.
+      if (
+        !intentionalCloseRef.current &&
+        meetingIdRef.current !== null &&
+        retriesRef.current < 3
+      ) {
+        retriesRef.current += 1;
+        setStatus("connecting");
+        setError(`连接中断 — 正在重连 (${retriesRef.current}/3)…`);
+        const mid = meetingIdRef.current;
+        setTimeout(() => {
+          if (!intentionalCloseRef.current) connect(mid ?? undefined);
+        }, 1500);
+      } else {
+        setStatus("closed");
+      }
     };
   }, [title]);
 
@@ -128,14 +157,16 @@ export function useLiveTranscript(title: string) {
   }, []);
 
   const disconnect = useCallback(() => {
+    intentionalCloseRef.current = true;
     wsRef.current?.close();
     wsRef.current = null;
     setStatus("idle");
   }, []);
 
-  // Clean up on unmount.
+  // Clean up on unmount — mark intentional so no reconnect timer fires.
   useEffect(() => {
     return () => {
+      intentionalCloseRef.current = true;
       wsRef.current?.close();
       wsRef.current = null;
     };
@@ -145,6 +176,7 @@ export function useLiveTranscript(title: string) {
     finals,
     partial,
     meetingId,
+    serverTitle,
     status,
     error,
     connect,

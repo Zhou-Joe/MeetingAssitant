@@ -21,6 +21,7 @@ function SeriesList() {
   const [showCreate, setShowCreate] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newDesc, setNewDesc] = useState("");
+  const [newFreq, setNewFreq] = useState<"" | "weekly" | "biweekly" | "monthly">("");
 
   const load = () =>
     api.listSeries().then(setSeries).finally(() => setLoading(false));
@@ -31,9 +32,14 @@ function SeriesList() {
 
   const create = async () => {
     if (!newTitle.trim()) return;
-    await api.createSeries(newTitle.trim(), newDesc.trim() || undefined);
+    await api.createSeries(
+      newTitle.trim(),
+      newDesc.trim() || undefined,
+      newFreq || null
+    );
     setNewTitle("");
     setNewDesc("");
+    setNewFreq("");
     setShowCreate(false);
     load();
   };
@@ -72,6 +78,29 @@ function SeriesList() {
             placeholder="Description (optional)"
             className="w-full bg-carbon border border-rule focus:border-ember rounded px-3 py-2 text-sm text-bone placeholder:text-ash/50 focus:outline-none mb-3"
           />
+          <div className="mb-3">
+            <span className="instrument block mb-1">Frequency — sets the auto title suffix</span>
+            <div className="flex gap-2 flex-wrap">
+              {([
+                ["", "不定期 · MM-DD"],
+                ["weekly", "每周 · W##"],
+                ["biweekly", "每两周 · B##"],
+                ["monthly", "每月 · YYYY-MM"],
+              ] as const).map(([v, label]) => (
+                <button
+                  key={v}
+                  onClick={() => setNewFreq(v)}
+                  className={`rounded-md px-3 py-1.5 text-sm transition ${
+                    newFreq === v
+                      ? "bg-ember text-ink font-medium"
+                      : "border border-rule bg-carbon text-ash hover:text-bone"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="flex gap-2">
             <button onClick={create} className="rounded bg-ember px-3 py-1.5 text-sm font-medium text-ink hover:brightness-110">
               Create
@@ -142,9 +171,12 @@ function SeriesDetail({ seriesId }: { seriesId: number }) {
 
   const runOverview = async () => {
     setSummarizing(true);
+    setDetail((d) => (d ? { ...d, summary: "" } : d));
     try {
-      const res = await api.summarizeSeries(seriesId);
-      setDetail((d) => (d ? { ...d, summary: res.summary } : d));
+      const full = await api.summarizeSeriesStream(seriesId, (d) =>
+        setDetail((prev) => (prev ? { ...prev, summary: (prev.summary ?? "") + d } : prev))
+      );
+      if (!full) throw new Error("Overview unavailable — is the translator endpoint enabled?");
     } catch (e: any) {
       setError(e.message || "Overview failed");
     } finally {
@@ -158,12 +190,39 @@ function SeriesDetail({ seriesId }: { seriesId: number }) {
     navigate("/series");
   };
 
+  // Rename the series title.
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const saveTitle = async () => {
+    const t = titleDraft.trim();
+    setEditingTitle(false);
+    if (!t || t === detail?.title) return;
+    const updated = await api.updateSeries(seriesId, { title: t });
+    setDetail((d) => (d ? { ...d, title: updated.title } : d));
+  };
+
+  // Manual overview replacement (e.g. paste a better one from company Copilot)
+  const [editingSummary, setEditingSummary] = useState(false);
+  const [summaryDraft, setSummaryDraft] = useState("");
+  const [savingSummary, setSavingSummary] = useState(false);
+
+  const saveSummary = async () => {
+    setSavingSummary(true);
+    try {
+      await api.updateSeries(seriesId, { summary: summaryDraft });
+      setDetail((d) => (d ? { ...d, summary: summaryDraft } : d));
+      setEditingSummary(false);
+    } finally {
+      setSavingSummary(false);
+    }
+  };
+
   if (loading) return <div className="mx-auto max-w-transcript w-full px-6 py-8"><p className="text-ash">Loading…</p></div>;
   if (error || !detail)
     return (
       <div className="mx-auto max-w-transcript w-full px-6 py-8">
         <Link to="/series" className="instrument text-ash hover:text-bone">← all series</Link>
-        <p className="mt-4 text-ember">{error || "Not found"}</p>
+        <p className="mt-4 text-alert">{error || "Not found"}</p>
       </div>
     );
 
@@ -173,26 +232,107 @@ function SeriesDetail({ seriesId }: { seriesId: number }) {
         ← all series
       </Link>
 
-      <header className="mt-4 mb-6">
-        <h1 className="font-display text-3xl tracking-tightish">{detail.title}</h1>
+      <header className="mt-4 mb-6 group/hdr">
+        {editingTitle ? (
+          <input
+            autoFocus
+            value={titleDraft}
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={saveTitle}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              if (e.key === "Escape") setEditingTitle(false);
+            }}
+            className="w-full bg-transparent border-b border-ember font-display text-3xl tracking-tightish text-bone focus:outline-none py-1"
+          />
+        ) : (
+          <h1
+            onClick={() => {
+              setTitleDraft(detail.title);
+              setEditingTitle(true);
+            }}
+            className="font-display text-3xl tracking-tightish cursor-text"
+            title="Click to rename"
+          >
+            {detail.title}
+          </h1>
+        )}
         {detail.description && (
           <p className="text-ash mt-1">{detail.description}</p>
         )}
         <p className="instrument mt-2 text-ash">
           {detail.meetings.length} meeting{detail.meetings.length === 1 ? "" : "s"}
+          {detail.frequency && (
+            <span className="text-jade/80">
+              {" · "}
+              {{ weekly: "每周 weekly", biweekly: "每两周 bi-weekly", monthly: "每月 monthly" }[
+                detail.frequency
+              ] ?? detail.frequency}
+            </span>
+          )}
+          <span className="opacity-0 group-hover/hdr:opacity-100 transition-opacity">
+            {" · "}click title to rename
+          </span>
         </p>
       </header>
 
       {/* Series-level AI overview */}
-      {detail.summary && (
+      {(editingSummary || detail.summary !== null || summarizing) && (
         <section className="mb-6 rounded-md border border-jade/30 bg-carbon/50 p-4">
           <div className="flex items-center gap-2 mb-2">
             <h2 className="instrument text-jade">📊 Progress Overview</h2>
             <span className="instrument text-ash/60">series-level · {detail.meetings.length} meetings</span>
+            {summarizing && (
+              <span className="instrument text-ember animate-ember-pulse">generating…</span>
+            )}
+            {!summarizing && !editingSummary && (
+              <button
+                onClick={() => {
+                  setSummaryDraft(detail.summary ?? "");
+                  setEditingSummary(true);
+                }}
+                className="ml-auto instrument text-ash hover:text-ember transition"
+                title="Replace this overview — paste a better one from anywhere"
+              >
+                ✎ replace
+              </button>
+            )}
           </div>
-          <div className="text-sm text-bone whitespace-pre-wrap leading-relaxed">
-            {detail.summary}
-          </div>
+          {editingSummary ? (
+            <div className="space-y-2">
+              <textarea
+                value={summaryDraft}
+                onChange={(e) => setSummaryDraft(e.target.value)}
+                rows={10}
+                placeholder="Paste or write the series overview…"
+                autoFocus
+                className="w-full bg-carbon border border-rule focus:border-ember rounded px-2 py-1.5 text-sm text-bone placeholder:text-ash/50 focus:outline-none resize-y"
+              />
+              <div className="flex gap-2">
+                <button
+                  onClick={saveSummary}
+                  disabled={savingSummary}
+                  className="rounded bg-ember px-3 py-1 text-xs font-medium text-ink hover:brightness-110 disabled:opacity-50"
+                >
+                  {savingSummary ? "Saving…" : "Save"}
+                </button>
+                <button
+                  onClick={() => setEditingSummary(false)}
+                  disabled={savingSummary}
+                  className="rounded border border-rule px-3 py-1 text-xs text-ash hover:text-bone disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="text-sm text-bone whitespace-pre-wrap leading-relaxed">
+              {detail.summary}
+              {summarizing && (
+                <span className="inline-block w-2 h-4 ml-0.5 bg-ember animate-cursor-blink align-text-bottom" />
+              )}
+            </div>
+          )}
         </section>
       )}
 

@@ -6,15 +6,19 @@ Phase 0: minimal CRUD to verify the scaffold. Full search/edit/export added in P
 from datetime import datetime
 from typing import Optional
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_serializer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import SessionLocal, get_db
 from app.models import Meeting, Utterance
+from app.timeutil import iso_utc
 
 router = APIRouter(prefix="/api/meetings", tags=["meetings"])
+logger = logging.getLogger(__name__)
 
 
 class MeetingCreate(BaseModel):
@@ -31,6 +35,12 @@ class MeetingOut(BaseModel):
     series_id: Optional[int] = None
 
     model_config = {"from_attributes": True}
+
+    # Stored datetimes are naive UTC; emit them with an explicit "Z" so the
+    # frontend converts to the viewer's timezone instead of assuming local.
+    @field_serializer("started_at", "ended_at")
+    def _ser_utc(self, value: Optional[datetime]) -> Optional[str]:
+        return iso_utc(value)
 
 
 class UtteranceOut(BaseModel):
@@ -73,7 +83,7 @@ def search_all(q: str, db: Session = Depends(get_db)) -> dict:
     for utt, meeting in rows:
         m = by_meeting.setdefault(
             meeting.id,
-            {"meeting_id": meeting.id, "title": meeting.title, "started_at": meeting.started_at.isoformat(), "matches": []},
+            {"meeting_id": meeting.id, "title": meeting.title, "started_at": iso_utc(meeting.started_at), "matches": []},
         )
         m["matches"].append(
             {
@@ -288,3 +298,47 @@ async def summarize_meeting(meeting_id: int, db: Session = Depends(get_db)) -> d
     meeting.summary = summary
     db.commit()
     return {"meeting_id": meeting_id, "summary": summary}
+
+
+@router.post("/{meeting_id}/summarize/stream")
+async def summarize_meeting_stream(meeting_id: int, db: Session = Depends(get_db)):
+    """Streaming (SSE) variant of summarize — emits {delta} events as the LLM
+    generates, then {done, summary}. The final text is persisted like the
+    non-streaming endpoint."""
+    import json as _json
+
+    from fastapi.responses import StreamingResponse
+
+    from app.services.summarizer import summarize_stream
+
+    meeting = db.get(Meeting, meeting_id)
+    if meeting is None:
+        raise HTTPException(404, "Meeting not found")
+    utterances = db.scalars(
+        select(Utterance).where(Utterance.meeting_id == meeting_id).order_by(Utterance.seq)
+    ).all()
+    if not utterances:
+        raise HTTPException(400, "No utterances to summarize.")
+    transcript = "\n".join(
+        f"[{u.speaker_label or 'speaker'}] {u.text}" for u in utterances
+    )
+
+    async def gen():
+        parts: list[str] = []
+        try:
+            async for delta in summarize_stream(transcript):
+                parts.append(delta)
+                yield f"data: {_json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
+        except Exception as e:
+            logger.exception("summarize stream error: %s", e)
+            yield f"data: {_json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
+            return
+        summary = "".join(parts).strip()
+        if summary:
+            m = db.get(Meeting, meeting_id)
+            if m is not None:
+                m.summary = summary
+                db.commit()
+        yield f"data: {_json.dumps({'done': True, 'summary': summary}, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream")

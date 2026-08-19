@@ -31,3 +31,6 @@ frontend/tsconfig.tsbuildinfo
 # Runtime artifacts
 audio/
 *.log
+
+# GUI test artifacts (debug screenshots)
+gui-review/

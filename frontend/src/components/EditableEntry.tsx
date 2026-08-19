@@ -19,9 +19,9 @@ const LANG_LABEL: Record<string, string> = {
 };
 
 const RULE_BY_LANG: Record<string, string> = {
-  zh: "bg-ember",
+  zh: "bg-ochre",
   en: "bg-jade",
-  mixed: "bg-gradient-to-b from-ember to-jade",
+  mixed: "bg-gradient-to-b from-ochre to-jade",
   unknown: "bg-ash",
 };
 
@@ -30,9 +30,17 @@ interface Props {
   index: number;
   speakers: Speaker[];
   onChange: (updated: Utterance) => void;
+  /** Bulk-apply a rename: all utterances with oldLabel become newLabel. */
+  onBulkRename?: (oldLabel: string, newLabel: string) => void;
 }
 
-export default function EditableEntry({ utterance, index, speakers, onChange }: Props) {
+export default function EditableEntry({
+  utterance,
+  index,
+  speakers,
+  onChange,
+  onBulkRename,
+}: Props) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(utterance.text);
   const [translation, setTranslation] = useState(utterance.translation ?? "");
@@ -79,6 +87,27 @@ export default function EditableEntry({ utterance, index, speakers, onChange }: 
       speaker_label: name || null,
     });
     onChange(updated);
+  };
+
+  // Editable speaker field — pick from known speakers (datalist) or type a
+  // new name. Committing a name on a row that carries a diarization label
+  // (e.g. speaker_0) renames that label across the WHOLE meeting, since all
+  // rows with the same label are the same recognized speaker.
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const commitName = async () => {
+    if (nameDraft === null) return;
+    const newVal = nameDraft.trim();
+    const oldVal = utterance.speaker_label ?? "";
+    setNameDraft(null);
+    if (newVal === oldVal) return; // unchanged
+    if (!newVal) {
+      // Cleared → clear this row only (never wipe a whole cluster blindly).
+      await reassignSpeaker("");
+    } else if (oldVal && onBulkRename) {
+      onBulkRename(oldVal, newVal);
+    } else {
+      await reassignSpeaker(newVal);
+    }
   };
 
   // Find the color of the assigned speaker (if any).
@@ -156,7 +185,9 @@ export default function EditableEntry({ utterance, index, speakers, onChange }: 
             <p className="text-bone">{utterance.text}</p>
             <p className="mt-1 text-ash">
               {utterance.translation || (
-                <span className="italic text-ash/50">no translation — click to add</span>
+                <span className="italic text-ash/50 opacity-0 group-hover:opacity-100 transition-opacity">
+                  no translation — click to add
+                </span>
               )}
             </p>
             <span className="instrument mt-1.5 inline-block text-ash/40 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -167,27 +198,23 @@ export default function EditableEntry({ utterance, index, speakers, onChange }: 
       </div>
 
       <div className="shrink-0 pt-1 flex flex-col items-end gap-1.5">
-        {speakers.length > 0 ? (
-          <select
-            value={utterance.speaker_label ?? ""}
-            onChange={(e) => reassignSpeaker(e.target.value)}
-            className="text-2xs font-mono text-jade bg-transparent border border-rule rounded px-1 py-0.5 focus:border-ember focus:outline-none cursor-pointer hover:bg-carbon transition"
-            title="Assign speaker"
-          >
-            <option value="" className="bg-carbon text-ash">
-              — none —
-            </option>
-            {speakers.map((s) => (
-              <option key={s.id} value={s.name} className="bg-carbon text-bone">
-                {s.name}
-              </option>
-            ))}
-          </select>
-        ) : (
-          utterance.speaker_label && (
-            <span className="text-2xs font-mono text-jade">{utterance.speaker_label}</span>
-          )
-        )}
+        <input
+          list="speaker-name-options"
+          value={nameDraft ?? utterance.speaker_label ?? ""}
+          placeholder="none"
+          onChange={(e) => setNameDraft(e.target.value)}
+          onBlur={commitName}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+            if (e.key === "Escape") setNameDraft(null);
+          }}
+          className="w-24 text-right text-2xs font-mono text-jade bg-transparent border border-rule rounded px-1 py-0.5 placeholder:text-ash/40 focus:border-ember focus:outline-none transition"
+          title={
+            utterance.speaker_label
+              ? "Rename — applies to every row of this speaker"
+              : "Assign a speaker to this row"
+          }
+        />
         <span className="instrument">{LANG_LABEL[utterance.lang] ?? "—"}</span>
       </div>
     </li>

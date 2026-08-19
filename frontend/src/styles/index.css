@@ -3,14 +3,15 @@
 @tailwind utilities;
 
 /*
-  Base layer — sets the warm-dark "tape deck" workbench surface.
+  Base layer — sets the "office daylight" workbench surface: a cool-lit,
+  paper-calm workspace for reading bilingual meeting records.
   Everything derives from the tailwind.config tokens; do not introduce ad-hoc
   hex values in components.
 */
 
 @layer base {
   :root {
-    color-scheme: dark;
+    color-scheme: light;
   }
 
   html,
@@ -26,9 +27,9 @@
     font-feature-settings: "ss01", "cv01"; /* Inter: single-storey a, cleaner digits */
   }
 
-  /* Selection: subtle ember tint, not a hard invert. */
+  /* Selection: soft green tint from the accent, not a hard invert. */
   ::selection {
-    background-color: rgba(232, 155, 76, 0.28);
+    background-color: rgba(22, 110, 77, 0.18);
     color: theme("colors.bone");
   }
 
@@ -40,7 +41,7 @@
     font-optical-sizing: auto;
   }
 
-  /* Focus ring: ember, but quiet. Visible for keyboard users only. */
+  /* Focus ring: bottle green, quiet but visible for keyboard users. */
   :focus-visible {
     outline: 2px solid theme("colors.ember");
     outline-offset: 2px;
@@ -50,14 +51,14 @@
   /* Scrollbar — slim, in-palette. */
   * {
     scrollbar-width: thin;
-    scrollbar-color: theme("colors.soot") transparent;
+    scrollbar-color: theme("colors.rule") transparent;
   }
   *::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
   *::-webkit-scrollbar-thumb {
-    background-color: theme("colors.soot");
+    background-color: theme("colors.rule");
     border-radius: 4px;
   }
 

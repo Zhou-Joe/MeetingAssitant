@@ -11,11 +11,14 @@ export interface Meeting {
   series_id?: number | null;
 }
 
+export type SeriesFrequency = "weekly" | "biweekly" | "monthly";
+
 export interface MeetingSeries {
   id: number;
   title: string;
   description: string | null;
   summary: string | null;
+  frequency?: SeriesFrequency | null;
   created_at: string;
   meeting_count?: number;
 }
@@ -81,6 +84,63 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
+/**
+ * Consume an SSE endpoint emitting `data: {"delta": "..."}` frames and a
+ * final `data: {"done": true, "summary": "..."}`. Invokes onDelta per chunk;
+ * resolves to the full text (null if nothing streamed).
+ */
+async function sseStream(
+  path: string,
+  onDelta: (delta: string) => void
+): Promise<string | null> {
+  const res = await fetch(path, { method: "POST" });
+  if (!res.ok || !res.body) {
+    // Surface the server's reason (e.g. "No utterances to summarize"),
+    // not just the bare status line.
+    let detail = "";
+    try {
+      const body = await res.text();
+      try {
+        const j = JSON.parse(body);
+        detail = j.detail ?? body;
+      } catch {
+        detail = body;
+      }
+    } catch {
+      // ignore — fall back to status text
+    }
+    throw new Error(detail ? `${res.status}: ${detail}` : `${res.status} ${res.statusText}`);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  let full = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buf.indexOf("\n\n")) !== -1) {
+      const frame = buf.slice(0, idx);
+      buf = buf.slice(idx + 2);
+      if (!frame.startsWith("data: ")) continue;
+      try {
+        const msg = JSON.parse(frame.slice(6));
+        if (msg.delta) {
+          full += msg.delta;
+          onDelta(msg.delta);
+        }
+        if (msg.done && typeof msg.summary === "string" && msg.summary) {
+          full = msg.summary;
+        }
+      } catch {
+        // malformed frame — skip
+      }
+    }
+  }
+  return full.trim() ? full : null;
+}
+
 export interface AppSettings {
   asr_backend: string;
   funasr_ws_url: string;
@@ -139,6 +199,13 @@ export const api = {
       `/api/meetings/${meetingId}/summarize`,
       { method: "POST" }
     ),
+  // Streaming summarize — calls onDelta as text arrives; resolves to the
+  // full summary (or null if the stream produced nothing / failed).
+  summarizeMeetingStream: async (
+    meetingId: number,
+    onDelta: (delta: string) => void
+  ): Promise<string | null> =>
+    sseStream(`/api/meetings/${meetingId}/summarize/stream`, onDelta),
   reprocessMeeting: (meetingId: number, translate = false) =>
     request<{
       meeting_id: number;
@@ -155,7 +222,7 @@ export const api = {
     ),
   enrollFromMeeting: (meetingId: number, speakerLabel: string, speakerName: string) =>
     request<{ speaker_id: number; speaker_name: string; audio_seconds: number; segments_used: number }>(
-      `/api/speakers/enroll-from-meeting/${meetingId}?speaker_label=${encodeURIComponent(speakerLabel)}&speaker_name=${encodeURIComponent(speakerName)}&color=%23E89B4C`,
+      `/api/speakers/enroll-from-meeting/${meetingId}?speaker_label=${encodeURIComponent(speakerLabel)}&speaker_name=${encodeURIComponent(speakerName)}&color=%23166E4D`,
       { method: "POST" }
     ),
 
@@ -181,13 +248,13 @@ export const api = {
 
   // Meeting Series
   listSeries: () => request<MeetingSeries[]>("/api/series"),
-  createSeries: (title: string, description?: string) =>
+  createSeries: (title: string, description?: string, frequency?: SeriesFrequency | null) =>
     request<MeetingSeries>("/api/series", {
       method: "POST",
-      body: JSON.stringify({ title, description }),
+      body: JSON.stringify({ title, description, frequency: frequency ?? null }),
     }),
   getSeries: (id: number) => request<SeriesDetail>(`/api/series/${id}`),
-  updateSeries: (id: number, payload: Partial<Pick<MeetingSeries, "title" | "description">>) =>
+  updateSeries: (id: number, payload: Partial<Pick<MeetingSeries, "title" | "description" | "summary" | "frequency">>) =>
     request<MeetingSeries>(`/api/series/${id}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
@@ -199,6 +266,10 @@ export const api = {
       `/api/series/${id}/summarize`,
       { method: "POST" }
     ),
+  summarizeSeriesStream: async (
+    id: number,
+    onDelta: (delta: string) => void
+  ): Promise<string | null> => sseStream(`/api/series/${id}/summarize/stream`, onDelta),
 
   // Settings
   getSettings: () => request<AppSettings>("/api/settings"),

@@ -92,15 +92,13 @@ def _audio_path_for(meeting_id: int) -> Path:
     return settings.audio_storage_path / f"meeting-{meeting_id}.wav"
 
 
-def _write_wav(path: Path, pcm_samples: list, sample_rate: int = 16000) -> None:
+def _write_wav(path: Path, pcm_samples: "array.array", sample_rate: int = 16000) -> None:
     """Write accumulated int16 samples to a 16kHz mono WAV."""
-    import struct
-
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
-        wf.writeframes(struct.pack(f"<{len(pcm_samples)}h", *pcm_samples))
+        wf.writeframes(pcm_samples.tobytes())
 
 
 async def _persist_and_translate(
@@ -158,11 +156,30 @@ async def _mark_meeting_done(meeting_id: int) -> None:
         db.close()
 
 
+def _title_suffix(frequency: Optional[str]) -> str:
+    """Automatic title suffix, matched to the series' recurrence.
+
+    weekly → W34 (ISO week) · biweekly → B17 (half-period) ·
+    monthly → 2026-08 · anything else → 08-19 (plain date).
+    """
+    from datetime import datetime
+
+    now = datetime.now()
+    if frequency == "weekly":
+        return f"W{now.isocalendar()[1]}"
+    if frequency == "biweekly":
+        return f"B{(now.isocalendar()[1] + 1) // 2}"
+    if frequency == "monthly":
+        return now.strftime("%Y-%m")
+    return now.strftime("%m-%d")
+
+
 @router.websocket("/ws/stream")
 async def stream(
     ws: WebSocket,
     meeting_id: Optional[int] = None,
     title: str = "Live session",
+    series_id: Optional[int] = None,
 ) -> None:
     """Live transcription websocket.
 
@@ -170,6 +187,8 @@ async def stream(
         meeting_id: existing meeting id to attach utterances to. If absent, one
                     is created from `title`.
         title: title for an auto-created meeting (default "Live session").
+        series_id: series to create the meeting in. Its recurrence drives the
+                   automatic title suffix (W## / B## / YYYY-MM).
     """
     await ws.accept()
 
@@ -177,7 +196,18 @@ async def stream(
     db = SessionLocal()
     try:
         if meeting_id is None:
-            meeting = Meeting(title=title, status="live")
+            from app.models import MeetingSeries
+
+            # Auto-append a suffix so recurring titles ("Weekly Standup") stay
+            # distinguishable without the user typing it every time.
+            series = db.get(MeetingSeries, series_id) if series_id else None
+            date_suffix = _title_suffix(series.frequency if series else None)
+            clean_title = (title or "Untitled session").strip() or "Untitled session"
+            if date_suffix not in clean_title:
+                clean_title = f"{clean_title} · {date_suffix}"
+            meeting = Meeting(
+                title=clean_title, status="live", series_id=series.id if series else None
+            )
             db.add(meeting)
             db.commit()
             db.refresh(meeting)
@@ -188,6 +218,7 @@ async def stream(
                 await ws.send_json({"type": "error", "message": "meeting not found"})
                 await ws.close()
                 return
+            clean_title = meeting.title
             meeting.status = "live"
             db.commit()
     finally:
@@ -196,7 +227,12 @@ async def stream(
     asr = get_asr_client()
     session_id = await asr.start_session()
     await ws.send_json(
-        {"type": "ready", "meeting_id": meeting_id, "session_id": session_id}
+        {
+            "type": "ready",
+            "meeting_id": meeting_id,
+            "session_id": session_id,
+            "title": clean_title,
+        }
     )
 
     # Start seq from the existing utterance count (so resumed sessions continue numbering).
@@ -206,7 +242,12 @@ async def stream(
     finally:
         db.close()
     seq = existing  # utterance sequence counter for this meeting
-    audio_buffer: list[int] = []  # accumulated int16 samples for diarization
+    # Accumulated raw PCM for post-meeting diarization. array('h') not list:
+    # a 50-minute meeting is ~48M samples — Python ints would cost >1.5 GB,
+    # a typed array costs ~96 MB and writes the WAV far faster.
+    from array import array
+
+    audio_buffer = array("h")
     translate_enabled = True  # toggled by client via text messages
 
     async def handle_result(result: AsrResult) -> None:
@@ -302,10 +343,13 @@ async def stream(
             if "bytes" not in msg or msg["bytes"] is None:
                 continue
             audio = msg["bytes"]
-            # Accumulate raw PCM for post-meeting diarization.
-            import struct
-
-            audio_buffer.extend(struct.unpack(f"<{len(audio)//2}h", audio))
+            # Accumulate raw PCM for post-meeting diarization. The frames are
+            # little-endian int16 — array('h') on little-endian hosts (arm64/
+            # x86) ingests them directly with zero per-sample conversion.
+            if len(audio) % 2 == 0:
+                audio_buffer.frombytes(audio)
+            else:
+                audio_buffer.frombytes(audio[:-1])
             async for result in asr.feed(session_id, audio):
                 await handle_result(result)
     except WebSocketDisconnect:

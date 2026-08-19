@@ -16,6 +16,18 @@ from app.routers import meetings, series, settings_router, speakers, stream
 async def lifespan(app: FastAPI):
     # Create tables on startup (fine for SQLite/dev; use Alembic in prod).
     Base.metadata.create_all(bind=engine)
+    # Lightweight migrations for columns added after first deployment
+    # (create_all only creates missing TABLES, never missing COLUMNS).
+    from sqlalchemy import text
+
+    with engine.connect() as conn:
+        try:
+            conn.execute(
+                text("ALTER TABLE meeting_series ADD COLUMN frequency VARCHAR(20)")
+            )
+            conn.commit()
+        except Exception:
+            pass  # column already exists
     # Load user settings from DB into the runtime cache.
     from app import runtime
 

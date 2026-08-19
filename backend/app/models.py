@@ -43,6 +43,9 @@ class MeetingSeries(Base):
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Recurrence: "weekly" | "biweekly" | "monthly" | NULL (irregular).
+    # Drives the automatic title suffix (W## / B## / YYYY-MM) on new meetings.
+    frequency: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     meetings: Mapped[list["Meeting"]] = relationship(back_populates="series")

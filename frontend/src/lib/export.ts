@@ -137,8 +137,8 @@ function speakerPalette(utterances: Utterance[]): string[] {
 
 // A small, high-contrast palette for speaker color-coding in the HTML export.
 const _HTML_COLORS = [
-  "#E89B4C", // ember
-  "#5B9F7A", // jade
+  "#166E4D", // bottle green (brand)
+  "#B45309", // ochre
   "#6B8FCB", // blue
   "#C97B9E", // rose
   "#8B7EC8", // violet
@@ -211,8 +211,8 @@ function toHtml(meeting: Meeting, utterances: Utterance[]): string {
 <title>${esc(meeting.title)}</title>
 <style>
   :root {
-    --bg: #14130f; --panel: #1c1a16; --ink: #ece7dd; --muted: #8b8578;
-    --rule: #2e2a24; --trans: #b3ac9e;
+    --bg: #F6F8FA; --panel: #FFFFFF; --ink: #24292F; --muted: #6A737D;
+    --rule: #E1E5EA; --trans: #0F766E;
   }
   * { box-sizing: border-box; }
   body {
@@ -229,7 +229,8 @@ function toHtml(meeting: Meeting, utterances: Utterance[]): string {
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%;
               margin-right: 6px; vertical-align: middle; }
   .summary { background: var(--panel); border: 1px solid var(--rule);
-             border-radius: 8px; padding: 18px 22px; margin-bottom: 36px; }
+             border-radius: 8px; padding: 18px 22px; margin-bottom: 36px;
+             box-shadow: 0 1px 2px rgba(36, 41, 47, 0.05); }
   .summary h2 { font: 600 16px "Inter", sans-serif; margin: 0 0 8px; color: var(--muted); }
   .turn { margin-bottom: 26px; }
   .turn .name { font-weight: 700; font-size: 14px; display: block; margin-bottom: 6px; }
